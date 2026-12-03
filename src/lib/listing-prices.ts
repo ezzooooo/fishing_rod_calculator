@@ -2,23 +2,22 @@ import { firebaseServices } from "./firebase";
 import { formatMoney } from "./format";
 
 /** Past listings on fishjoongo.com, for reference only. They never enter a quote or a receipt. */
-export type ListingCategory = "tent" | "stand" | "frame";
+export type ListingCategory = "tent" | "stand" | "frame" | "parasol" | "chair" | "bag" | "float" | "reel" | "prop";
 export type ListingPrice = { min: number; max: number; mixed: boolean };
 export type PastListing = { id: string; url: string; title: string; kind: "same" | "similar"; price: ListingPrice | null; salesStatus: string; createdAt: string; thumbnailUrl: string | null; lines: string[] };
-export type ListingResult = { range: { min: number; max: number; count: number } | null; total: number; otherSpecification: boolean; severalCategories: boolean; approximate: boolean; listings: PastListing[] };
-/** An empty category searches tents, stands and rod frames together. */
+export type ListingResult = { range: { min: number; max: number; count: number } | null; total: number; otherSpecification: boolean; severalCategories: boolean; broad: boolean; approximate: boolean; listings: PastListing[] };
+/** An empty category searches every equipment board. Rods are not included. */
 export type ListingRequest = { category: ListingCategory | ""; name: string; brand: string; specification: string };
 
 const endpoint = "https://fishjoongo.com/api/helper/listings";
 
-/** The category name decides which board to search, then the product name. Null means goods we have no listings for yet. */
-export function listingCategoryFor(categoryName: string, productName = ""): ListingCategory | "" | null {
-  for (const text of [categoryName, productName]) {
-    if (/받침틀/u.test(text)) return "frame";
-    if (/좌대|발판/u.test(text)) return "stand";
-    if (/텐트/u.test(text)) return "tent";
-  }
-  return /^(?:기타(?:\s*용품)?)?$/u.test(categoryName.trim()) ? "" : null;
+const boards: [RegExp, ListingCategory][] = [
+  [/받침틀/u, "frame"], [/좌대|발판/u, "stand"], [/텐트/u, "tent"], [/파라솔/u, "parasol"], [/의자/u, "chair"],
+  [/가방|케이스/u, "bag"], [/찌/u, "float"], [/릴/u, "reel"], [/받침대/u, "prop"],
+];
+/** The chosen category is looked at first. The server falls back to every equipment board, so an unknown one is fine. */
+export function listingCategoryFor(categoryName: string): ListingCategory | "" {
+  return boards.find(([pattern]) => pattern.test(categoryName))?.[1] ?? "";
 }
 
 export function formatListingPrice(price: { min: number; max: number } | null): string {

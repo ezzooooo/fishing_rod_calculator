@@ -15,14 +15,14 @@ const initialCount = 5;
 /** Reference panel: what we asked for similar used items on fishjoongo.com. */
 export function PastListings({ categoryName, name, brand, specification }: Props) {
   const { isDemo } = useApp();
-  const category = listingCategoryFor(categoryName, name);
+  const category = listingCategoryFor(categoryName);
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [expandedKey, setExpandedKey] = useState("");
-  const enabled = !isDemo && category !== null && name.trim().length >= 2;
+  const enabled = !isDemo && (name.trim().length >= 2 || /^[릴찌]$/u.test(name.trim()));
   const key = JSON.stringify([category, name.trim(), brand.trim(), specification.trim(), attempt]);
   useEffect(() => {
-    if (!enabled || category === null) return;
+    if (!enabled) return;
     const controller = new AbortController();
     // Wait until typing pauses.
     const timer = setTimeout(() => {
@@ -36,10 +36,13 @@ export function PastListings({ categoryName, name, brand, specification }: Props
   const current = loaded?.key === key ? loaded : null;
   if (!current) return <section className={styles.panel} aria-label="우리 판매글 가격"><p className={styles.message} role="status">우리 판매글을 찾는 중입니다.</p></section>;
   if (!current.result) return <section className={styles.panel} aria-label="우리 판매글 가격"><div className={styles.message} role="status"><span>판매글을 불러오지 못했습니다. 견적 입력은 계속할 수 있습니다.</span><Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>다시 시도</Button></div></section>;
-  const { range, total, listings, otherSpecification, approximate, severalCategories } = current.result;
-  if (!listings.length) return <section className={styles.panel} aria-label="우리 판매글 가격"><p className={styles.message} role="status">최근 1년 텐트·좌대·받침틀 판매글 중에는 비슷한 글이 없습니다. 제품명을 더 자세히 입력해보세요.</p></section>;
+  const { range, total, listings, otherSpecification, approximate, severalCategories, broad } = current.result;
+  if (!listings.length) return <section className={styles.panel} aria-label="우리 판매글 가격"><p className={styles.message} role="status">최근 1년 용품 판매글 중에는 비슷한 글이 없습니다.</p></section>;
   const shown = expandedKey === key ? listings : listings.slice(0, initialCount);
-  const note = severalCategories ? "여러 분류의 제품이 섞여 있습니다. 좌대·받침틀·텐트를 함께 입력하면 가격대도 보여드립니다." : otherSpecification ? "같은 규격은 없어 다른 규격을 보여드립니다." : approximate ? "이름이 비슷한 판매글입니다." : !range ? "가격대를 낼 만큼 같은 제품이 없습니다." : "";
+  const note = broad ? "최근 글부터 보여드립니다. 브랜드나 제품명을 함께 입력하면 가격대도 나옵니다."
+    : severalCategories ? "여러 종류가 섞여 있습니다. ‘나이스 좌대’처럼 종류를 함께 입력하면 가격대도 나옵니다."
+    : range && range.max >= range.min * 3 ? "구성과 상태에 따라 가격 차이가 큽니다. 아래 글을 함께 확인해주세요."
+    : otherSpecification ? "같은 규격은 없어 다른 규격을 보여드립니다." : approximate ? "이름이 비슷한 판매글입니다." : !range ? "가격대를 낼 만큼 같은 제품이 없습니다." : "";
   return <section className={styles.panel} aria-label="우리 판매글 가격">
     <div className={styles.head}><span>{range ? `같은 제품 판매글 ${range.count}건` : `우리 판매글 ${total}건`}</span>{range && <strong>{formatListingPrice(range)}</strong>}<em>최근 1년 · 글에 올린 가격</em></div>
     {note && <p className={styles.note}>{note}</p>}
