@@ -4,7 +4,7 @@ import { formatMoney } from "./format";
 /** Past listings on fishjoongo.com, for reference only. They never enter a quote or a receipt. */
 export type ListingCategory = "tent" | "stand" | "frame" | "parasol" | "chair" | "bag" | "float" | "reel" | "prop";
 export type ListingPrice = { min: number; max: number; mixed: boolean };
-export type PastListing = { id: string; url: string; title: string; kind: "same" | "similar"; price: ListingPrice | null; salesStatus: string; createdAt: string; thumbnailUrl: string | null; lines: string[] };
+export type PastListing = { id: string; url: string; title: string; kind: "same" | "similar"; price: ListingPrice | null; salesStatus: string; createdAt: string; thumbnailUrl: string | null; partsOnly?: boolean; lines: string[] };
 export type ListingResult = { range: { min: number; max: number; count: number } | null; total: number; otherSpecification: boolean; severalCategories: boolean; broad: boolean; approximate: boolean; listings: PastListing[] };
 /** An empty category searches every equipment board. Rods are not included. */
 export type ListingRequest = { category: ListingCategory | ""; name: string; brand: string; specification: string };

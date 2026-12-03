@@ -49,7 +49,7 @@ export function PastListings({ categoryName, name, brand, specification }: Props
       {listing.thumbnailUrl ? <img src={listing.thumbnailUrl} alt="" loading="lazy" width={46} height={46} /> : <span className={styles.noImage} />}
       <div className={styles.text}><b>{listing.title}</b><small>{listing.lines.join(" · ")}</small></div>
       <div className={styles.meta}><i data-sold={listing.salesStatus === "판매완료"}>{listing.salesStatus}</i><small>{formatDate(listing.createdAt)}</small></div>
-      <div className={styles.price}><strong>{formatListingPrice(listing.price)}</strong>{listing.price?.mixed ? <small>구성별 가격</small> : listing.kind === "similar" && range ? <small>비슷한 제품</small> : null}</div>
+      <div className={styles.price}><strong>{formatListingPrice(listing.price)}</strong>{listing.partsOnly ? <small>부품용 · 가격대 제외</small> : listing.price?.mixed ? <small>구성별 가격</small> : listing.kind === "similar" && range ? <small>비슷한 제품</small> : null}</div>
       <ExternalLink size={14} aria-label="글 보기" />
     </a></li>)}</ul>
   </section>;
