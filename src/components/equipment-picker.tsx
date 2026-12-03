@@ -9,6 +9,7 @@ import { modeLabel, type CalculationMode, type EquipmentComponentSnapshot, type 
 import { formatAppliedRate, formatMoney } from "@/lib/format";
 import { brandKey, brandSearchText } from "@/lib/brands";
 import { Button, Field, Input, Modal } from "@/components/ui";
+import { PastListings } from "@/components/past-listings";
 import styles from "./equipment-picker.module.css";
 
 type Props = {
@@ -188,6 +189,7 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
         <Field label="규격 (선택)"><Input value={specification} maxLength={500} onChange={event => setSpecification(event.target.value)} placeholder="예: 2인용, 10단, 120×160" /></Field>
         <div className={styles.quantityUnit}><Field label="수량"><Input type="number" min={1} step={1} required value={quantity} onChange={event => setQuantity(event.target.value)} /></Field><Field label="단위"><Input list={unitListId} required maxLength={20} value={unit} onChange={event => setUnit(event.target.value)} /><datalist id={unitListId}>{["개", "대", "동", "세트", "점"].map(value => <option value={value} key={value} />)}</datalist></Field></div>
       </div>
+      <PastListings categoryName={categoryName} name={productName} brand={brandName} specification={specification} />
       <section className={styles.priceSection} aria-label="용품 가격 입력">
         <div className={styles.sectionHeading}><h3>가격</h3><div className={styles.priceToggle}><button type="button" aria-pressed={pricingMode === "direct"} onClick={() => setPricingMode("direct")}>금액 직접 입력</button><button type="button" aria-pressed={pricingMode === "rate"} onClick={() => setPricingMode("rate")}>적용율 계산</button></div></div>
         <div className={styles.priceGrid}>

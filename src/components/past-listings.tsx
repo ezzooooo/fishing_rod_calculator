@@ -1,0 +1,56 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { ExternalLink } from "lucide-react";
+import { useApp } from "@/lib/app-context";
+import { formatDate } from "@/lib/format";
+import { fetchPastListings, formatListingPrice, listingCategoryFor, type ListingResult } from "@/lib/listing-prices";
+import { Button } from "@/components/ui";
+import styles from "./past-listings.module.css";
+
+type Props = { categoryName: string; name: string; brand: string; specification: string };
+type Loaded = { key: string; result: ListingResult | null };
+const initialCount = 5;
+
+/** Reference panel: what we asked for similar used items on fishjoongo.com. */
+export function PastListings({ categoryName, name, brand, specification }: Props) {
+  const { isDemo } = useApp();
+  const category = listingCategoryFor(categoryName, name);
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [expandedKey, setExpandedKey] = useState("");
+  const enabled = !isDemo && category !== null && name.trim().length >= 2;
+  const key = JSON.stringify([category, name.trim(), brand.trim(), specification.trim(), attempt]);
+  useEffect(() => {
+    if (!enabled || !category) return;
+    const controller = new AbortController();
+    // Wait until typing pauses.
+    const timer = setTimeout(() => {
+      fetchPastListings({ category, name: name.trim(), brand: brand.trim(), specification: specification.trim() }, controller.signal)
+        .then(result => { if (!controller.signal.aborted) setLoaded({ key, result }); })
+        .catch(() => { if (!controller.signal.aborted) setLoaded({ key, result: null }); });
+    }, 500);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [enabled, category, name, brand, specification, key]);
+  if (!enabled) return null;
+  const current = loaded?.key === key ? loaded : null;
+  if (!current) return <section className={styles.panel} aria-label="우리 판매글 가격"><p className={styles.message} role="status">우리 판매글을 찾는 중입니다.</p></section>;
+  if (!current.result) return <section className={styles.panel} aria-label="우리 판매글 가격"><div className={styles.message} role="status"><span>판매글을 불러오지 못했습니다. 견적 입력은 계속할 수 있습니다.</span><Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>다시 시도</Button></div></section>;
+  const { range, total, listings, otherSpecification, approximate } = current.result;
+  if (!listings.length) return <section className={styles.panel} aria-label="우리 판매글 가격"><p className={styles.message} role="status">최근 1년 안에 올린 비슷한 판매글이 없습니다.</p></section>;
+  const shown = expandedKey === key ? listings : listings.slice(0, initialCount);
+  const note = otherSpecification ? "같은 규격은 없어 다른 규격을 보여드립니다." : approximate ? "이름이 비슷한 판매글입니다." : !range ? "가격대를 낼 만큼 같은 제품이 없습니다." : "";
+  return <section className={styles.panel} aria-label="우리 판매글 가격">
+    <div className={styles.head}><span>{range ? `같은 제품 판매글 ${range.count}건` : `비슷한 판매글 ${total}건`}</span>{range && <strong>{formatListingPrice(range)}</strong>}<em>최근 1년 · 글에 올린 가격</em></div>
+    {note && <p className={styles.note}>{note}</p>}
+    <ul className={styles.list}>{shown.map(listing => <li key={listing.id}><a href={listing.url} target="_blank" rel="noreferrer">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {listing.thumbnailUrl ? <img src={listing.thumbnailUrl} alt="" loading="lazy" width={46} height={46} /> : <span className={styles.noImage} />}
+      <div className={styles.text}><b>{listing.title}</b><small>{listing.lines.join(" · ")}</small></div>
+      <div className={styles.meta}><i data-sold={listing.salesStatus === "판매완료"}>{listing.salesStatus}</i><small>{formatDate(listing.createdAt)}</small></div>
+      <div className={styles.price}><strong>{formatListingPrice(listing.price)}</strong>{listing.price?.mixed ? <small>구성별 가격</small> : listing.kind === "similar" && range ? <small>비슷한 제품</small> : null}</div>
+      <ExternalLink size={14} aria-label="글 보기" />
+    </a></li>)}</ul>
+    {listings.length > shown.length && <button type="button" className={styles.more} onClick={() => setExpandedKey(key)}>{listings.length - shown.length}건 더 보기</button>}
+  </section>;
+}
