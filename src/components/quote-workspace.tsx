@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, ChevronRight, ClipboardCopy, Copy, FileText, History, ImageDown, Plus, Printer, RotateCcw, Search, ShoppingBag, Trash2, Pencil, X } from "lucide-react";
 import { useApp } from "@/lib/app-context";
 import { useQuoteDraft } from "@/lib/quote-draft-context";
-import { adjustedUnitPrice, availableLengths, buildQuoteText, groupQuoteItems, isEquipmentItem, modeLabel, priceForLength, quoteItemName, quoteItemSpecification, quoteItemUnit, quoteItemsFromDraft, quoteQuantityLabel, quoteSummary, quoteTotals, removeDraftRod, upsertDraftRod, validateQuote, type CalculationMode, type EquipmentQuoteItem, type FishingRod, type QuoteDraft, type QuoteDraftRod, type QuoteItem, type QuoteRecord, type RodQuoteItem } from "@/lib/domain";
+import { adjustedUnitPrice, availableLengths, buildQuoteText, componentLabel, groupQuoteItems, isEquipmentItem, listingGroup, modeLabel, priceForLength, quoteItemName, quoteItemSpecification, quoteItemUnit, quoteItemsFromDraft, quoteQuantityLabel, quoteSummary, quoteTotals, removeDraftRod, upsertDraftRod, validateQuote, type CalculationMode, type EquipmentQuoteItem, type FishingRod, type QuoteDraft, type QuoteDraftRod, type QuoteItem, type QuoteRecord, type RodQuoteItem } from "@/lib/domain";
 import { formatAppliedRate, formatDateKey, formatDateTime, formatLengthRange, formatMoney } from "@/lib/format";
 import { brandKey, brandSearchText, resolveBrandId } from "@/lib/brands";
 import type { Brand } from "@/lib/domain";
@@ -27,10 +27,10 @@ const rateLabel = (rate: number | null) => rate === null ? "직접 입력" : `${
 const rodLabel = (item: QuoteItem) => `${item.brandName ? `[${item.brandName}] ` : ""}${quoteItemName(item)}`;
 const referenceMoney = (price: number | null) => price === null ? "—" : formatMoney(price);
 const specificationLabel = (item: QuoteItem) => isEquipmentItem(item) ? item.specification : quoteItemSpecification(item);
-const configurationLabel = (item: QuoteItem) => isEquipmentItem(item) ? item.components.map(component => `${component.groupName}: ${component.choiceName}${component.quantity === 1 ? "" : ` ×${component.quantity}`}`).join(" · ") : "";
+const configurationLabel = (item: QuoteItem) => isEquipmentItem(item) ? item.components.map(componentLabel).join(" · ") : "";
 function ItemConfiguration({ item }: { item: QuoteItem }) {
   if (!isEquipmentItem(item) || !item.components.length) return null;
-  return <details className={styles.itemConfiguration}><summary>1{item.unit}당 구성 {item.components.length}종</summary><ul>{item.components.map((component, index) => <li key={`${component.groupId}-${component.choiceId}-${index}`}><span>{component.groupName} · {component.choiceName} ×{component.quantity}</span><span>{formatMoney(component.unitPrice * component.quantity)}</span></li>)}</ul></details>;
+  return <details className={styles.itemConfiguration}><summary>1{item.unit}당 구성 {item.components.length}종</summary><ul>{item.components.map((component, index) => <li key={`${component.groupId}-${component.choiceId}-${index}`}><span>{component.groupId === listingGroup ? "" : `${component.groupName} · `}{component.choiceName} ×{component.quantity}</span><span>{formatMoney(component.unitPrice * component.quantity)}</span></li>)}</ul></details>;
 }
 const titleForDraft = (draft: QuoteDraft) => {
   const title = draft.customerName.trim()

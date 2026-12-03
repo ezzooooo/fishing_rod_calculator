@@ -21,13 +21,14 @@ export function SelectedListing({ listing, onChange }: { listing: PastListing; o
   const card = useRef<HTMLElement>(null);
   // On a phone the list is taller than the screen, so bring the filled fields back into view.
   useEffect(() => { card.current?.scrollIntoView({ block: "nearest" }); }, [listing]);
+  const parts = listing.item?.components?.length ?? 0;
   const single = listing.price && !listing.price.mixed && listing.price.min === listing.price.max;
   return <section ref={card} className={styles.selected} aria-label="선택한 판매글">
     {/* eslint-disable-next-line @next/next/no-img-element */}
     {listing.thumbnailUrl ? <img src={listing.thumbnailUrl} alt="" width={46} height={46} /> : <span className={styles.noImage} />}
     <div className={styles.text}><em>선택한 판매글</em><b>{listing.title}</b><small>{formatListingPrice(listing.price)}{listing.partsOnly ? " · 부품용" : ""}</small></div>
     <div className={styles.actions}><ListingLink listing={listing} /><Button variant="secondary" onClick={onChange}>다른 글 고르기</Button></div>
-    <p role="status">{single ? "글 제목과 가격으로 채웠습니다. 틀린 곳은 아래에서 고쳐주세요." : `${listing.price ? "글에 가격이 여러 개라" : "글에서 가격을 찾지 못해"} 금액은 비워두었습니다. 아래에 직접 입력해주세요.`}</p>
+    <p role="status">{single ? "글 제목과 가격으로 채웠습니다. 틀린 곳은 아래에서 고쳐주세요." : `${listing.price ? "글에 가격이 여러 개라" : "글에서 가격을 찾지 못해"} 금액은 비워두었습니다. 아래에 직접 입력해주세요.`}{parts > 0 && ` 구성품 ${parts}개는 글 가격에 들어 있어 추가 단가가 0원입니다. 없는 것은 지우고 금액을 낮춰주세요.`}</p>
   </section>;
 }
 

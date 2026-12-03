@@ -22,7 +22,7 @@ const categories = [{ id: "c1", name: "받침틀", unit: "개" }, { id: "c2", na
 
 test("a selected listing becomes a purchase item at 70% of its price", () => {
   const fields = listingFields(listing(), "purchase", brands, categories);
-  assert.deepEqual(fields, { categoryId: "c2", categoryName: "좌대·발판", unit: "대", productName: "나이스 좌대", brandName: "동일레저", specification: "1000x1200", pricingMode: "rate", basePrice: "180000", directPrice: "", rate: "70" });
+  assert.deepEqual(fields, { categoryId: "c2", categoryName: "좌대·발판", unit: "대", productName: "나이스 좌대", brandName: "동일레저", specification: "1000x1200", pricingMode: "rate", basePrice: "180000", directPrice: "", rate: "70", components: [] });
   const item = calculateEquipmentQuoteItem({ kind: "equipment", id: "q", productId: null, quantity: 2, components: [], categoryId: fields.categoryId, categoryName: fields.categoryName, productName: fields.productName, brandName: fields.brandName, specification: fields.specification, unit: fields.unit, pricingMode: fields.pricingMode, baseUnitPrice: Number(fields.basePrice), directUnitPrice: 0, rate: .7, unitPrice: null, finalUnitPrice: 0 });
   assert.equal(item.finalUnitPrice, 126000);
 });
@@ -36,4 +36,10 @@ test("unclear prices, unregistered names and older server answers stay for staff
   const fields = listingFields(listing({ item: { category: "parasol", brand: "", name: "파라솔", specification: "" } }), "purchase", brands, categories);
   assert.deepEqual([fields.categoryId, fields.categoryName, fields.brandName, fields.unit], ["manual", "파라솔", "", "개"]);
   assert.equal(listingFields(listing({ item: undefined }), "purchase", brands, categories).productName, "[동일레져] 나이스 좌대 (1000x1200)");
+});
+test("parts of a listing are added without changing its price", () => {
+  const fields = listingFields(listing({ item: { category: "stand", brand: "", name: "좌대", specification: "", components: [{ name: "자동 롱다리", quantity: 4 }, { name: "크랭크 1조", quantity: 1 }] } }), "purchase", brands, categories);
+  assert.deepEqual(fields.components.map(part => [part.choiceName, part.quantity, part.unitPrice]), [["자동 롱다리", "4", "0"], ["크랭크 1조", "1", "0"]]);
+  const item = calculateEquipmentQuoteItem({ kind: "equipment", id: "q", productId: null, quantity: 1, categoryId: fields.categoryId, categoryName: fields.categoryName, productName: fields.productName, brandName: "", specification: "", unit: fields.unit, pricingMode: "rate", baseUnitPrice: 180000, directUnitPrice: 0, rate: .7, unitPrice: null, finalUnitPrice: 0, components: fields.components.map(part => ({ ...part, quantity: Number(part.quantity), unitPrice: Number(part.unitPrice) })) });
+  assert.equal(item.finalUnitPrice, 126000);
 });

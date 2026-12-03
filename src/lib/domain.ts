@@ -382,9 +382,14 @@ export function quoteItemName(item: QuoteItem): string {
 export function quoteItemUnit(item: QuoteItem): string {
   return isEquipmentItem(item) ? item.unit : "대";
 }
+/** Parts read from a past listing have no option group to name. */
+export const listingGroup = "listing";
+export function componentLabel(component: EquipmentComponentSnapshot): string {
+  return `${component.groupId === listingGroup ? "" : `${component.groupName}: `}${component.choiceName}${component.quantity > 1 ? ` ×${component.quantity}` : ""}`;
+}
 export function quoteItemSpecification(item: QuoteItem): string {
   if (!isEquipmentItem(item)) return `${item.length}칸`;
-  return [item.specification, ...item.components.map(component => `${component.groupName}: ${component.choiceName}${component.quantity > 1 ? ` ×${component.quantity}` : ""}`)].filter(Boolean).join(" · ");
+  return [item.specification, ...item.components.map(componentLabel)].filter(Boolean).join(" · ");
 }
 export function quoteQuantityLabel(items: QuoteItem[]): string {
   const units = new Map<string, number>();

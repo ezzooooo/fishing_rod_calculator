@@ -1,14 +1,14 @@
 import { firebaseServices } from "./firebase";
 import { findBrandByName } from "./brands";
-import type { Brand, CalculationMode } from "./domain";
+import { listingGroup, type Brand, type CalculationMode } from "./domain";
 import type { EquipmentCategory } from "./equipment";
 import { formatMoney } from "./format";
 
 /** Past listings on fishjoongo.com. Only one that staff select fills the item fields; the rest are for reference. */
 export type ListingCategory = "tent" | "stand" | "frame" | "parasol" | "chair" | "bag" | "float" | "reel" | "prop";
 export type ListingPrice = { min: number; max: number; mixed: boolean };
-/** Read from the listing title by the server, so staff can correct every field. */
-export type ListingItem = { category: ListingCategory | "etc"; brand: string; name: string; specification: string };
+/** Read from the listing title and body by the server, so staff can correct every field. */
+export type ListingItem = { category: ListingCategory | "etc"; brand: string; name: string; specification: string; components?: { name: string; quantity: number }[] };
 export type PastListing = { id: string; url: string; title: string; kind: "same" | "similar"; price: ListingPrice | null; salesStatus: string; createdAt: string; thumbnailUrl: string | null; partsOnly?: boolean; item?: ListingItem; lines: string[] };
 export type ListingResult = { range: { min: number; max: number; count: number } | null; total: number; otherSpecification: boolean; severalCategories: boolean; broad: boolean; approximate: boolean; listings: PastListing[] };
 /** An empty category searches every equipment board. Rods are not included. */
@@ -29,7 +29,7 @@ const boardNames: Record<ListingItem["category"], string> = { tent: "텐트", st
 
 /** The fields a selected listing fills in. Its price becomes the base price; several prices or none are left to staff. */
 export function listingFields(listing: PastListing, mode: CalculationMode, brands: readonly Brand[], categories: readonly EquipmentCategory[]) {
-  const item = listing.item ?? { category: "etc" as const, brand: "", name: listing.title, specification: "" };
+  const item: ListingItem = listing.item ?? { category: "etc", brand: "", name: listing.title, specification: "" };
   const category = categories.find(value => item.category !== "etc" && listingCategoryFor(value.name) === item.category);
   const stem = item.brand.replace(/레[져저]$/u, "");
   // "동일레저", "동일레져" and "동일" may be registered under any of these spellings.
@@ -39,6 +39,8 @@ export function listingFields(listing: PastListing, mode: CalculationMode, brand
     categoryId: category?.id ?? "manual", categoryName: category?.name ?? boardNames[item.category] ?? "기타 용품", unit: category?.unit || "개",
     productName: item.name.slice(0, 120), brandName: (brand?.name ?? item.brand).slice(0, 120), specification: item.specification.slice(0, 500),
     pricingMode: mode === "purchase" ? "rate" as const : "direct" as const, basePrice: price, directPrice: mode === "purchase" ? "" : price, rate: "70",
+    // The listed price already covers the whole set, so parts add nothing to it.
+    components: (item.components ?? []).map((part, index) => ({ groupId: listingGroup, groupName: "구성", choiceId: String(index + 1), choiceName: part.name.slice(0, 120), quantity: String(part.quantity), unitPrice: "0" })),
   };
 }
 

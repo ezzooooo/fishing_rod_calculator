@@ -5,7 +5,7 @@ import { Check, PackagePlus, Plus, RotateCcw, Search, Trash2 } from "lucide-reac
 import { useApp } from "@/lib/app-context";
 import { useEquipmentCatalog } from "@/lib/equipment-context";
 import { calculateEquipmentQuoteItem, equipmentPriceForMode, type EquipmentOptionGroup, type EquipmentProduct } from "@/lib/equipment";
-import { modeLabel, type CalculationMode, type EquipmentComponentSnapshot, type EquipmentQuoteItem } from "@/lib/domain";
+import { listingGroup, modeLabel, type CalculationMode, type EquipmentComponentSnapshot, type EquipmentQuoteItem } from "@/lib/domain";
 import { formatAppliedRate, formatMoney } from "@/lib/format";
 import { brandKey, brandSearchText } from "@/lib/brands";
 import { Button, Field, Input, Modal } from "@/components/ui";
@@ -101,8 +101,8 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
     setCategoryId(fields.categoryId); setCategoryName(fields.categoryName); setUnit(fields.unit);
     setProductName(fields.productName); setBrandName(fields.brandName); setSpecification(fields.specification);
     setPricingMode(fields.pricingMode); setBasePrice(fields.basePrice); setDirectPrice(fields.directPrice); setRate(fields.rate);
-    // The listed price covers everything in the post, so no registered options are added to it.
-    setGroups([]); setComponents([]); setError("");
+    // Parts come from the post, not from the registered options of the category.
+    setGroups([]); setComponents(fields.components); setError("");
   }
   function changeSource(value: string) {
     setPickedListing(null);
@@ -122,7 +122,8 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
     const category = categories.find(candidate => candidate.id === value);
     if (!category) { setCategoryId("manual"); return; }
     setCategoryId(category.id); setCategoryName(category.name); setUnit(category.unit || "개");
-    if (source === "") { setGroups(structuredClone(category.optionGroups)); setComponents([]); }
+    // Correcting the category of a selected listing keeps the parts read from it.
+    if (source === "" && !pickedListing) { setGroups(structuredClone(category.optionGroups)); setComponents([]); }
     setError("");
   }
   function componentQuantity(groupId: string, choiceId: string): string {
@@ -229,7 +230,7 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
           const key = componentKey(component);
           const selection = groupById.get(component.groupId)?.selection;
           const amount = componentAmount(component);
-          return <tr key={key}><td><span className={styles.componentGroup}>{component.groupName}</span><Input aria-label={`${component.choiceName || "추가 구성품"} 이름`} required maxLength={120} value={component.choiceName} onChange={event => changeComponent(key, { choiceName: event.target.value })} /></td><td><Input aria-label={`${component.choiceName || "추가 구성품"} 구성 수량`} type="number" min={1} step={1} required readOnly={selection === "single" || selection === "multiple"} value={component.quantity} onChange={event => changeComponent(key, { quantity: event.target.value })} /></td><td><Input aria-label={`${component.choiceName || "추가 구성품"} 추가 단가`} type="number" step={1} required placeholder="금액 입력" value={component.unitPrice} onChange={event => changeComponent(key, { unitPrice: event.target.value })} /></td><td className={styles.numeric}>{amount === null ? "미정" : formatMoney(amount)}</td><td><Button variant="ghost" aria-label={`${component.choiceName || "추가 구성품"} 구성 삭제`} onClick={() => setComponents(current => current.filter(value => componentKey(value) !== key))}><Trash2 size={15} /></Button></td></tr>;
+          return <tr key={key}><td>{component.groupId !== listingGroup && <span className={styles.componentGroup}>{component.groupName}</span>}<Input aria-label={`${component.choiceName || "추가 구성품"} 이름`} required maxLength={120} value={component.choiceName} onChange={event => changeComponent(key, { choiceName: event.target.value })} /></td><td><Input aria-label={`${component.choiceName || "추가 구성품"} 구성 수량`} type="number" min={1} step={1} required readOnly={selection === "single" || selection === "multiple"} value={component.quantity} onChange={event => changeComponent(key, { quantity: event.target.value })} /></td><td><Input aria-label={`${component.choiceName || "추가 구성품"} 추가 단가`} type="number" step={1} required placeholder="금액 입력" value={component.unitPrice} onChange={event => changeComponent(key, { unitPrice: event.target.value })} /></td><td className={styles.numeric}>{amount === null ? "미정" : formatMoney(amount)}</td><td><Button variant="ghost" aria-label={`${component.choiceName || "추가 구성품"} 구성 삭제`} onClick={() => setComponents(current => current.filter(value => componentKey(value) !== key))}><Trash2 size={15} /></Button></td></tr>;
         })}</tbody></table></div> : <p className={styles.empty}>추가 구성품이 없으면 본체 가격으로 계산합니다. 필요한 구성은 직접 추가할 수 있습니다.</p>}
         <p className={styles.hint}>추가 단가를 바꿔 이번 견적만 조정할 수 있습니다. 추가금 없는 구성은 0원, 누락품 감액은 음수로 입력하세요.</p>
       </section>
