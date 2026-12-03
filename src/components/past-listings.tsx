@@ -10,7 +10,7 @@ import styles from "./past-listings.module.css";
 
 type Props = { categoryName: string; name: string; brand: string; specification: string };
 type Loaded = { key: string; result: ListingResult | null };
-const initialCount = 5;
+const typingPause = 500;
 
 /** Reference panel: what we asked for similar used items on fishjoongo.com. */
 export function PastListings({ categoryName, name, brand, specification }: Props) {
@@ -18,18 +18,17 @@ export function PastListings({ categoryName, name, brand, specification }: Props
   const category = listingCategoryFor(categoryName);
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [expandedKey, setExpandedKey] = useState("");
   const enabled = !isDemo && (name.trim().length >= 2 || /^[릴찌]$/u.test(name.trim()));
   const key = JSON.stringify([category, name.trim(), brand.trim(), specification.trim(), attempt]);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    // Wait until typing pauses.
+    // Debounce: one request after typing pauses, and an older one still running is cancelled.
     const timer = setTimeout(() => {
       fetchPastListings({ category, name: name.trim(), brand: brand.trim(), specification: specification.trim() }, controller.signal)
         .then(result => { if (!controller.signal.aborted) setLoaded({ key, result }); })
         .catch(() => { if (!controller.signal.aborted) setLoaded({ key, result: null }); });
-    }, 500);
+    }, typingPause);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [enabled, category, name, brand, specification, key]);
   if (!enabled) return null;
@@ -37,16 +36,15 @@ export function PastListings({ categoryName, name, brand, specification }: Props
   if (!current) return <section className={styles.panel} aria-label="우리 판매글 가격"><p className={styles.message} role="status">우리 판매글을 찾는 중입니다.</p></section>;
   if (!current.result) return <section className={styles.panel} aria-label="우리 판매글 가격"><div className={styles.message} role="status"><span>판매글을 불러오지 못했습니다. 견적 입력은 계속할 수 있습니다.</span><Button variant="secondary" onClick={() => setAttempt(value => value + 1)}>다시 시도</Button></div></section>;
   const { range, total, listings, otherSpecification, approximate, severalCategories, broad } = current.result;
-  if (!listings.length) return <section className={styles.panel} aria-label="우리 판매글 가격"><p className={styles.message} role="status">최근 1년 용품 판매글 중에는 비슷한 글이 없습니다.</p></section>;
-  const shown = expandedKey === key ? listings : listings.slice(0, initialCount);
+  if (!listings.length) return <section className={styles.panel} aria-label="우리 판매글 가격"><p className={styles.message} role="status">용품 판매글 중에는 비슷한 글이 없습니다.</p></section>;
   const note = broad ? "최근 글부터 보여드립니다. 브랜드나 제품명을 함께 입력하면 가격대도 나옵니다."
     : severalCategories ? "여러 종류가 섞여 있습니다. ‘나이스 좌대’처럼 종류를 함께 입력하면 가격대도 나옵니다."
     : range && range.max >= range.min * 3 ? "구성과 상태에 따라 가격 차이가 큽니다. 아래 글을 함께 확인해주세요."
     : otherSpecification ? "같은 규격은 없어 다른 규격을 보여드립니다." : approximate ? "이름이 비슷한 판매글입니다." : !range ? "가격대를 낼 만큼 같은 제품이 없습니다." : "";
   return <section className={styles.panel} aria-label="우리 판매글 가격">
-    <div className={styles.head}><span>{range ? `같은 제품 판매글 ${range.count}건` : `우리 판매글 ${total}건`}</span>{range && <strong>{formatListingPrice(range)}</strong>}<em>최근 1년 · 글에 올린 가격</em></div>
+    <div className={styles.head}><span>우리 판매글 {total}건</span>{range && <strong>{formatListingPrice(range)}</strong>}<em>전체 기간 · 글에 올린 가격</em></div>
     {note && <p className={styles.note}>{note}</p>}
-    <ul className={styles.list}>{shown.map(listing => <li key={listing.id}><a href={listing.url} target="_blank" rel="noreferrer">
+    <ul className={styles.list}>{listings.map(listing => <li key={listing.id}><a href={listing.url} target="_blank" rel="noreferrer">
       {/* eslint-disable-next-line @next/next/no-img-element */}
       {listing.thumbnailUrl ? <img src={listing.thumbnailUrl} alt="" loading="lazy" width={46} height={46} /> : <span className={styles.noImage} />}
       <div className={styles.text}><b>{listing.title}</b><small>{listing.lines.join(" · ")}</small></div>
@@ -54,6 +52,5 @@ export function PastListings({ categoryName, name, brand, specification }: Props
       <div className={styles.price}><strong>{formatListingPrice(listing.price)}</strong>{listing.price?.mixed ? <small>구성별 가격</small> : listing.kind === "similar" && range ? <small>비슷한 제품</small> : null}</div>
       <ExternalLink size={14} aria-label="글 보기" />
     </a></li>)}</ul>
-    {listings.length > shown.length && <button type="button" className={styles.more} onClick={() => setExpandedKey(key)}>{listings.length - shown.length}건 더 보기</button>}
   </section>;
 }
