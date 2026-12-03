@@ -43,6 +43,8 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
   const [lineId] = useState(() => initial?.id ?? crypto.randomUUID());
   const [source, setSource] = useState(initial ? snapshotSource : "");
   const [search, setSearch] = useState("");
+  // Past listings follow whichever was typed last: the search box or the product fields.
+  const [listingsFromSearch, setListingsFromSearch] = useState(false);
   const [categoryId, setCategoryId] = useState(initial?.categoryId ?? "manual");
   const [categoryName, setCategoryName] = useState(initial?.categoryName ?? "기타 용품");
   const [productId, setProductId] = useState<string | null>(initial?.productId ?? null);
@@ -58,6 +60,7 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
   const [groups, setGroups] = useState<EquipmentOptionGroup[]>([]);
   const [components, setComponents] = useState<ComponentLine[]>(() => componentLines(initial));
   const [error, setError] = useState("");
+  const showSearchListings = Boolean(search.trim()) && (listingsFromSearch || productName.trim().length < 2);
   const filteredProducts = products.filter(product => {
     const brand = brands.find(value => value.id === product.brandId);
     const category = categories.find(value => value.id === product.categoryId)?.name ?? "";
@@ -78,6 +81,7 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
     setGroups([]); setComponents([]); setError("");
   }
   function chooseProduct(product: EquipmentProduct) {
+    setListingsFromSearch(false);
     const category = categories.find(value => value.id === product.categoryId);
     const price = equipmentPriceForMode(product, mode);
     setSource(product.id); setProductId(product.id); setProductName(product.name);
@@ -175,13 +179,14 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
   </div>}>
     <form id="equipment-quote" className={styles.form} onSubmit={submit}>
       <div className={styles.selectors}>
-        <Field label="제품 검색"><div className={styles.search}><Search size={16} /><Input value={search} onChange={event => setSearch(event.target.value)} placeholder="제품명·브랜드·분류 검색" /></div></Field>
+        <Field label="제품 검색"><div className={styles.search}><Search size={16} /><Input value={search} onChange={event => { setSearch(event.target.value); setListingsFromSearch(Boolean(event.target.value.trim())); }} placeholder="제품명·브랜드·분류 검색" /></div></Field>
         <Field label="등록 제품 (선택)"><select className="control" value={source} onChange={event => changeSource(event.target.value)}><option value="">직접 입력</option>{initial && <option value={snapshotSource}>저장된 견적 구성 유지</option>}{productOptions.map(product => <option key={product.id} value={product.id}>{brands.find(brand => brand.id === product.brandId)?.name ? `[${brands.find(brand => brand.id === product.brandId)?.name}] ` : ""}{product.name}{product.specification ? ` · ${product.specification}` : ""}</option>)}</select></Field>
       </div>
       <p className={styles.hint}>{source === snapshotSource ? "저장 당시의 제품명·구성·가격으로 수정합니다. 등록 제품을 새로 선택하면 현재 가격과 구성으로 바뀝니다." : disabledProductNote}</p>
-      {search.trim() && products.length > 0 && !filteredProducts.length && <p className={styles.hint}>검색된 제품이 없습니다. 직접 입력해 견적에 담을 수도 있습니다.</p>}
+      {search.trim() && products.length > 0 && !filteredProducts.length && <p className={styles.hint}>등록 제품에는 없습니다. 아래에 직접 입력해 견적에 담을 수 있습니다.</p>}
       {catalogError && <div className={styles.notice}><span>등록 제품 정보를 불러오지 못했습니다. 직접 입력은 사용할 수 있습니다.</span><Button variant="secondary" onClick={retry}>다시 불러오기</Button></div>}
-      <div className={styles.identityGrid}>
+      {showSearchListings && <PastListings categoryName="" name={search} brand="" specification="" />}
+      <div className={styles.identityGrid} onChange={() => setListingsFromSearch(false)}>
         <Field label="분류"><select className="control" value={categorySelect} onChange={event => changeCategory(event.target.value)}><option value={customCategory}>직접 입력</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}</select></Field>
         {categorySelect === customCategory && <Field label="분류명"><Input required maxLength={120} value={categoryName} onChange={event => { setCategoryName(event.target.value); setCategoryId("manual"); }} placeholder="예: 텐트, 좌대, 받침틀" /></Field>}
         <Field label="제품명"><Input required maxLength={120} value={productName} onChange={event => setProductName(event.target.value)} placeholder="제품명을 입력하세요" /></Field>
@@ -189,7 +194,7 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
         <Field label="규격 (선택)"><Input value={specification} maxLength={500} onChange={event => setSpecification(event.target.value)} placeholder="예: 2인용, 10단, 120×160" /></Field>
         <div className={styles.quantityUnit}><Field label="수량"><Input type="number" min={1} step={1} required value={quantity} onChange={event => setQuantity(event.target.value)} /></Field><Field label="단위"><Input list={unitListId} required maxLength={20} value={unit} onChange={event => setUnit(event.target.value)} /><datalist id={unitListId}>{["개", "대", "동", "세트", "점"].map(value => <option value={value} key={value} />)}</datalist></Field></div>
       </div>
-      <PastListings categoryName={categoryName} name={productName} brand={brandName} specification={specification} />
+      {!showSearchListings && <PastListings categoryName={categoryName} name={productName} brand={brandName} specification={specification} />}
       <section className={styles.priceSection} aria-label="용품 가격 입력">
         <div className={styles.sectionHeading}><h3>가격</h3><div className={styles.priceToggle}><button type="button" aria-pressed={pricingMode === "direct"} onClick={() => setPricingMode("direct")}>금액 직접 입력</button><button type="button" aria-pressed={pricingMode === "rate"} onClick={() => setPricingMode("rate")}>적용율 계산</button></div></div>
         <div className={styles.priceGrid}>

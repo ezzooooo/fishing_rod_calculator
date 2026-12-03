@@ -5,19 +5,20 @@ import { formatMoney } from "./format";
 export type ListingCategory = "tent" | "stand" | "frame";
 export type ListingPrice = { min: number; max: number; mixed: boolean };
 export type PastListing = { id: string; url: string; title: string; kind: "same" | "similar"; price: ListingPrice | null; salesStatus: string; createdAt: string; thumbnailUrl: string | null; lines: string[] };
-export type ListingResult = { range: { min: number; max: number; count: number } | null; total: number; otherSpecification: boolean; approximate: boolean; listings: PastListing[] };
-export type ListingRequest = { category: ListingCategory; name: string; brand: string; specification: string };
+export type ListingResult = { range: { min: number; max: number; count: number } | null; total: number; otherSpecification: boolean; severalCategories: boolean; approximate: boolean; listings: PastListing[] };
+/** An empty category searches tents, stands and rod frames together. */
+export type ListingRequest = { category: ListingCategory | ""; name: string; brand: string; specification: string };
 
 const endpoint = "https://fishjoongo.com/api/helper/listings";
 
-/** The staff's category name decides which board to search. Other goods have no comparable listings yet. */
-export function listingCategoryFor(categoryName: string, productName = ""): ListingCategory | null {
+/** The category name decides which board to search, then the product name. Null means goods we have no listings for yet. */
+export function listingCategoryFor(categoryName: string, productName = ""): ListingCategory | "" | null {
   for (const text of [categoryName, productName]) {
     if (/받침틀/u.test(text)) return "frame";
     if (/좌대|발판/u.test(text)) return "stand";
     if (/텐트/u.test(text)) return "tent";
   }
-  return null;
+  return /^(?:기타(?:\s*용품)?)?$/u.test(categoryName.trim()) ? "" : null;
 }
 
 export function formatListingPrice(price: { min: number; max: number } | null): string {

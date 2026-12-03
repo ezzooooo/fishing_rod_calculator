@@ -7,6 +7,9 @@ test("the category name picks the board, then the product name", () => {
   assert.equal(listingCategoryFor("좌대"), "stand");
   assert.equal(listingCategoryFor("텐트"), "tent");
   assert.equal(listingCategoryFor("기타 용품", "나이스좌대"), "stand");
+  assert.equal(listingCategoryFor("", "나이스 받침틀"), "frame");
+  assert.equal(listingCategoryFor("", "나이스"), "", "the search box alone looks in every board");
+  assert.equal(listingCategoryFor("기타 용품", "나이스"), "");
   assert.equal(listingCategoryFor("파라솔", "솔무늬"), null);
 });
 test("listing prices show one amount or a range", () => {
