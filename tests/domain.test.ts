@@ -11,8 +11,10 @@ import {
   normalizeDate,
   normalizeFishingRod,
   normalizeQuoteRecord,
+  newPriceForLength,
   priceForLength,
   quoteItemsFromDraft,
+  rodStorageFields,
   quoteSummary,
   quoteTotals,
   removeDraftRod,
@@ -33,8 +35,8 @@ function rod(id = "rod-1"): FishingRod {
     minValue: 18,
     maxValue: 22,
     usedPrice: 9000,
-    purchaseLengthPrices: { 18: 15900, 20: 22600 },
-    saleLengthPrices: { 18: 19800, 20: 30400 },
+    usedLengthPrices: { 18: 15900, 20: 22600 },
+    newLengthPrices: { 18: 39800, 20: 50400 },
   });
 }
 
@@ -95,28 +97,53 @@ describe("existing Firestore data compatibility", () => {
     assert.equal(result.name, "송원");
   });
 
-  it("uses legacy maps in both modes and accepts numeric JSON price keys", () => {
+  it("reads legacy lengthPrices as used prices and accepts numeric JSON price keys", () => {
     const result = normalizeFishingRod({ id: "legacy", name: "독야", lengthPrices: { "18": "12000", "20": 16000, invalid: 55 } });
-    assert.deepEqual(result.purchaseLengthPrices, { "18": 12000, "20": 16000 });
-    assert.deepEqual(result.saleLengthPrices, result.purchaseLengthPrices);
+    assert.deepEqual(result.usedLengthPrices, { "18": 12000, "20": 16000 });
+    assert.deepEqual(result.newLengthPrices, {});
     assert.equal(result.usedPrice, 14000);
+    assert.deepEqual(result.lengths, [18, 20]);
     assert.deepEqual(availableLengths(result), [18, 20]);
   });
 
-  it("accepts purchasePrices/salePrices aliases and preserves distinct prices", () => {
-    const result = normalizeFishingRod({ purchasePrices: { "18": 10000 }, salePrices: { "18": 20000, "22": 25000 } });
-    assert.equal(priceForLength(result, 18, "purchase"), 10000);
-    assert.equal(priceForLength(result, 18, "sale"), 20000);
-    assert.deepEqual(availableLengths(result), [18, 22]);
-    assert.equal(result.usedPrice, 22500);
+  it("reads an old document's purchase map as used prices and ignores its placeholder sale map", () => {
+    const result = normalizeFishingRod({ usedPrice: 50000, lengthPrices: { "18": 1 }, purchaseLengthPrices: { "18": 85000, "20": 92000 }, saleLengthPrices: { "18": 11111, "20": 123, "24": 1 } });
+    assert.deepEqual(result.usedLengthPrices, { "18": 85000, "20": 92000 });
+    assert.deepEqual(result.lengths, [18, 20]);
+    assert.equal(priceForLength(result, 18), 85000);
+    assert.equal(priceForLength(result, 20), 92000);
+    const aliases = normalizeFishingRod({ purchasePrices: { "18": 10000 }, salePrices: { "18": 20000, "22": 25000 } });
+    assert.deepEqual(aliases.usedLengthPrices, { "18": 10000 });
+    assert.equal(priceForLength(aliases, 18), 10000);
+  });
+
+  it("prefers the new used price map and merges an explicit lineup", () => {
+    const result = normalizeFishingRod({ lengths: [24, 18, 18, 0, 201, 2.5], usedLengthPrices: { "20": 30000 }, newLengthPrices: { "22": 90000 }, purchaseLengthPrices: { "20": 1 }, saleLengthPrices: { "20": 2 } });
+    assert.deepEqual(result.usedLengthPrices, { "20": 30000 });
+    assert.deepEqual(result.newLengthPrices, { "22": 90000 });
+    assert.deepEqual(availableLengths(result), [18, 20, 22, 24]);
+    assert.equal(priceForLength(result, 20), 30000);
+    assert.equal(priceForLength(result, 22), 0, "A length without a used price is unpriced once the rod has used prices");
+    assert.equal(newPriceForLength(result, 22), 90000);
+    assert.equal(newPriceForLength(result, 20), null);
   });
 
   it("keeps zero prices and generates legacy min/max lengths when maps are empty", () => {
     const result = normalizeFishingRod({ minValue: 18, maxValue: 24, usedPrice: 0, lengthPrices: {} });
     assert.deepEqual(availableLengths(result), [18, 20, 22, 24]);
-    assert.equal(priceForLength(result, 20, "sale"), 0);
-    const zero = { ...rod(), purchaseLengthPrices: { "18": 0 } };
-    assert.equal(priceForLength(zero, 18, "purchase"), 0);
+    assert.equal(priceForLength(result, 20), 0);
+    assert.equal(priceForLength(normalizeFishingRod({ minValue: 18, maxValue: 20, usedPrice: 7000 }), 20), 7000, "Rods without used length prices keep the legacy average");
+    const zero = { ...rod(), usedLengthPrices: { "18": 0 } };
+    assert.equal(priceForLength(zero, 18), 0);
+  });
+
+  it("stores used prices with mirrors for tabs on the previous version", () => {
+    const fields = rodStorageFields({ lengths: [30], usedLengthPrices: { "20": 10000, "24": 20000 }, newLengthPrices: { "18": 50000 }, usedPrice: 1, minValue: 1, maxValue: 99 });
+    assert.deepEqual(fields.lengths, [18, 20, 24, 30]);
+    assert.equal(fields.usedPrice, 15000);
+    assert.deepEqual([fields.minValue, fields.maxValue], [18, 30]);
+    for (const mirror of [fields.lengthPrices, fields.purchaseLengthPrices, fields.saleLengthPrices]) assert.deepEqual(mirror, { "20": 10000, "24": 20000 });
+    assert.deepEqual(normalizeFishingRod(fields).usedLengthPrices, fields.usedLengthPrices);
   });
 
   it("retains saved final unit prices, legacy customer defaults and pending server times", () => {
@@ -179,7 +206,7 @@ describe("multi-rod quotes", () => {
 
   it("snapshots the correct boundary price before multiplying quote quantities", () => {
     const entry = group("rod-1", 3);
-    entry.rod.purchaseLengthPrices["18"] = 90000;
+    entry.rod.usedLengthPrices["18"] = 90000;
     entry.calculations[0].discountRate = 0.7;
     const items = quoteItemsFromDraft(upsertDraftRod(emptyDraft(), entry));
     assert.equal(items[0].finalUnitPrice, 63000);
@@ -193,7 +220,8 @@ describe("multi-rod quotes", () => {
     assert.equal(draft.rods.length, 2);
     assert.deepEqual(items.map((item) => item.quantity), [2, 3]);
     assert.deepEqual(quoteTotals(items), { totalQuantity: 5, totalPrice: 50000, totalOriginalPrice: 79500 });
-    assert.equal(quoteTotals(quoteItemsFromDraft({ ...draft, mode: "sale" })).totalPrice, 80000);
+    // Sale mode also starts from the used price: 15,900 × 80% rounds up to 13,000 per rod.
+    assert.equal(quoteTotals(quoteItemsFromDraft({ ...draft, mode: "sale" })).totalPrice, 65000);
     assert.deepEqual(quoteItemsFromDraft(draft).map((item) => item.rate), [0.65, 0.65]);
   });
 
@@ -210,7 +238,7 @@ describe("multi-rod quotes", () => {
   it("captures catalogue prices so later mutations cannot change draft totals", () => {
     const original = group();
     const draft = upsertDraftRod(emptyDraft(), original);
-    original.rod.purchaseLengthPrices["18"] = 900000;
+    original.rod.usedLengthPrices["18"] = 900000;
     original.calculations[0].quantity = 99;
     assert.equal(quoteTotals(quoteItemsFromDraft(draft)).totalPrice, 20000);
     assert.equal(quoteItemsFromDraft(draft)[0].quantity, 2);

@@ -102,8 +102,8 @@ describe("adding items to saved quotations", () => {
 
 const catalogRod = (changes: Partial<FishingRod> = {}): FishingRod => ({
   id: "rod-1", name: "변경된 제품명", brandId: "new-brand", minValue: 28, maxValue: 36, usedPrice: 0,
-  lengthPrices: {}, purchaseLengthPrices: { "28": 90000, "32": 900000, "36": 110000 },
-  saleLengthPrices: { "28": 190000, "32": 1900000, "36": 210000 }, ...changes,
+  lengths: [28, 32, 36], usedLengthPrices: { "28": 90000, "32": 900000, "36": 110000 },
+  newLengthPrices: { "28": 190000, "32": 1900000, "36": 210000 }, ...changes,
 });
 const groupKey = (items: QuoteItem[]) => groupQuoteItems(items).find(group => group.kind === "rod")!.key;
 const unchanged = (editor: SavedRodGroupEditor) => editor.rows.map(row => ({ key: row.key, quantity: row.item.quantity, rate: row.item.rate }));
@@ -163,7 +163,7 @@ describe("editing a saved rod group", () => {
     const items = [rod(), equipment(), rod({ length: 28 })];
     const catalog = catalogRod();
     const editor = createSavedRodGroupEditor(items, groupKey(items), "purchase", catalog);
-    catalog.purchaseLengthPrices["36"] = 999999;
+    catalog.usedLengthPrices["36"] = 999999;
     const changes = unchanged(editor).map(change => ({ ...change, quantity: change.key === "saved-0" ? 0 : change.key === "new-36" ? 2 : change.quantity }));
     const result = applySavedRodGroupEditor(items, editor, changes, "purchase");
     assert.deepEqual(result.slice(0, 2), [items[1], items[2]]);

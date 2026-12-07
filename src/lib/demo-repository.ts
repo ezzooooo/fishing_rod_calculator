@@ -1,9 +1,10 @@
 import { normalizeBrand, normalizeFishingRod, normalizeQuoteRecord, quoteTotals, validateQuote, type Brand, type FishingRod, type QuoteRecord } from './domain';
-import { QuoteConflictError, type AppRepository, type QuoteInput } from './repository';
+import { QuoteConflictError, importedRodData, importedRodUpdate, type AppRepository, type QuoteInput } from './repository';
 import { cloneEquipmentItem, createEquipmentPreset, normalizeEquipmentCategory, normalizeEquipmentProduct, validateEquipmentCategory, validateEquipmentProduct, type EquipmentCategory, type EquipmentProduct } from './equipment';
 import { activeBrands, assertBrandAvailable, assertBrandDeletable, brandDocumentId, mergedBrandIdsFor, planBrandImport, resolveBrandId, validateBrandInput, type BrandInput } from './brands';
 import { planEquipmentCategoryImport, type EquipmentCategoryImportAliases } from './equipment-category-import';
 import { buildPurchaseOutcome, emptyPurchaseOutcome, purchaseOutcomeFor, type PurchaseOutcomeInput } from './purchase-outcome';
+import { planRodFill, planRodImport, RodImportPartialError, validateReviewedRods, type ReviewedRod } from './rod-import';
 
 function demoEquipmentCategories(): EquipmentCategory[] {
   return (['tent','platform','stand'] as const).map((kind,index)=>{
@@ -18,8 +19,8 @@ export class DemoRepository implements AppRepository {
   constructor(private readonly options: { brandSnapshotDelayMs?: number } = {}) {}
   private brands: Brand[]=[normalizeBrand({id:'brand-1',name:'송원'}),normalizeBrand({id:'brand-2',name:'DIF'})];
   private rods: FishingRod[]=[
-    normalizeFishingRod({id:'rod-1',name:'독야1',brandId:'brand-1',minValue:28,maxValue:36,purchaseLengthPrices:{28:85000,30:92000,32:100000,34:110000,36:120000},saleLengthPrices:{28:110000,30:120000,32:130000,34:140000,36:150000}}),
-    normalizeFishingRod({id:'rod-2',name:'체어맨 블루',brandId:'brand-2',minValue:28,maxValue:36,purchaseLengthPrices:{28:95000,32:105000,36:115000},saleLengthPrices:{28:125000,32:135000,36:145000}}),
+    normalizeFishingRod({id:'rod-1',name:'독야1',brandId:'brand-1',minValue:28,maxValue:36,lengths:[28,30,32,34,36],usedLengthPrices:{28:85000,30:92000,32:100000,34:110000,36:120000},newLengthPrices:{28:210000,32:250000,36:290000}}),
+    normalizeFishingRod({id:'rod-2',name:'체어맨 블루',brandId:'brand-2',minValue:28,maxValue:36,lengths:[28,32,36],usedLengthPrices:{28:95000,32:105000,36:115000},newLengthPrices:{}}),
   ];
   private equipmentCategories=demoEquipmentCategories();
   private equipmentProducts: EquipmentProduct[]=this.equipmentCategories.map((category,index)=>({id:`equipment-product-${index+1}`,name:['샘플 텐트','샘플 좌대','샘플 받침틀'][index],categoryId:category.id,brandId:'brand-1',specification:['2인용','900 × 1200','10단'][index],unit:category.unit,purchasePrice:[100000,200000,150000][index],salePrice:[150000,300000,220000][index],optionGroups:normalizeEquipmentCategory(category as unknown as Record<string,unknown>).optionGroups}));
@@ -69,6 +70,30 @@ export class DemoRepository implements AppRepository {
   }
   async deleteBrand(id:string){assertBrandDeletable(this.brands,id);this.brands=this.brands.filter(brand=>brand.id!==id);this.emit();}
   async saveRod(rod:FishingRod){const value=normalizeFishingRod(rod as unknown as Record<string,unknown>);this.rods=[...this.rods.filter(item=>item.id!==rod.id),value];this.emit();}
+  async importRods(entries:readonly ReviewedRod[]){
+    const values=validateReviewedRods(entries);
+    const missing=planRodImport(this.brands,[],values).newBrands;
+    let wrote=false;
+    try{
+      for(const name of missing){const value=validateBrandInput({name});assertBrandAvailable(this.brands,value);const id=brandDocumentId(value.name);if(this.brands.some(brand=>brand.id===id))throw new Error('브랜드 주소가 기존 데이터와 겹칩니다.');this.brands.push(normalizeBrand({id,...value,createdAt:new Date().toISOString()}));wrote=true;}
+      const rods=this.rods.map(rod=>({...rod,brandId:resolveBrandId(this.brands,rod.brandId)}));
+      const plan=planRodImport(this.brands,rods,values);
+      const now=new Date().toISOString();
+      let created=0,updated=0;
+      for(const entry of plan.entries){
+        if(entry.action==='create'){const id=crypto.randomUUID();this.rods.push(normalizeFishingRod(importedRodData(entry,id,now),id));created+=1;wrote=true;}
+        else if(entry.action==='update'){
+          // Same per-rod rule as the Firebase transaction: plan this entry again against the stored rod.
+          const rod=this.rods.find(value=>value.id===entry.rodId);
+          const fill=rod&&planRodFill(rod,entry.entry);
+          if(!rod||fill?.action!=='update')continue;
+          this.rods=this.rods.map(value=>value.id===rod.id?normalizeFishingRod({...value,...importedRodUpdate(fill,rod,now)},rod.id):value);updated+=1;wrote=true;
+        }
+      }
+      return {created,updated,unchanged:plan.entries.length-created-updated,brandsCreated:missing.length};
+    }catch(error){throw wrote?new RodImportPartialError(error):error;}
+    finally{this.emit();}
+  }
   async deleteRod(id:string){this.rods=this.rods.filter(rod=>rod.id!==id);this.emit();}
   async saveEquipmentCategory(value:EquipmentCategory){validateEquipmentCategory(value);this.equipmentCategories=[...this.equipmentCategories.filter(item=>item.id!==value.id),normalizeEquipmentCategory(value as unknown as Record<string,unknown>)];this.emit();}
   async importEquipmentCategories(drafts:readonly EquipmentCategory[],aliases:EquipmentCategoryImportAliases={}){

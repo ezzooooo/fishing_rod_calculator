@@ -1,9 +1,10 @@
-import { addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, writeBatch, type Firestore, type Transaction } from 'firebase/firestore';
-import { normalizeBrand, normalizeFishingRod, normalizeQuoteRecord, quoteTotals, validateQuote, type Brand, type FishingRod, type QuoteRecord } from './domain';
+import { addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, writeBatch, type DocumentData, type DocumentReference, type Firestore, type Transaction } from 'firebase/firestore';
+import { normalizeBrand, normalizeFishingRod, normalizeQuoteRecord, quoteTotals, rodStorageFields, validateQuote, type Brand, type FishingRod, type QuoteRecord } from './domain';
 import { cloneEquipmentItem, normalizeEquipmentCategory, normalizeEquipmentProduct, validateEquipmentCategory, validateEquipmentProduct, type EquipmentCategory, type EquipmentProduct } from './equipment';
 import { activeBrands, assertBrandAvailable, assertBrandDeletable, brandDocumentId, mergedBrandIdsFor, normalizeBrandAliases, planBrandImport, resolveBrandId, validateBrandInput, type BrandImportResult, type BrandInput } from './brands';
 import { planEquipmentCategoryImport, type EquipmentCategoryImportAliases, type EquipmentCategoryImportResult } from './equipment-category-import';
 import { buildPurchaseOutcome, emptyPurchaseOutcome, type PurchaseOutcomeInput } from './purchase-outcome';
+import { planRodFill, planRodImport, RodImportPartialError, validateReviewedRods, type ReviewedRod, type RodImportPlanEntry, type RodImportResult } from './rod-import';
 
 export type QuoteInput = Pick<QuoteRecord, 'title' | 'note' | 'customerName' | 'mode' | 'items'>;
 type Receive<T> = (value: T) => void;
@@ -25,6 +26,7 @@ export interface AppRepository {
   importBrands(entries: readonly BrandInput[]): Promise<BrandImportResult>;
   deleteBrand(id: string): Promise<void>;
   saveRod(rod: FishingRod): Promise<void>;
+  importRods(entries: readonly ReviewedRod[]): Promise<RodImportResult>;
   deleteRod(id: string): Promise<void>;
   replaceBrands(brands: Brand[]): Promise<void>;
   replaceRods(rods: FishingRod[]): Promise<void>;
@@ -49,9 +51,45 @@ function rodData(rod: FishingRod) {
   const value = normalizeFishingRod(rod as unknown as Record<string, unknown>, documentId(rod.id));
   requiredName(value.name);
   if (!value.brandId) throw new Error('브랜드를 선택해주세요.');
-  const prices = Object.values(value.saleLengthPrices);
-  return { ...value, lengthPrices: value.saleLengthPrices, usedPrice: prices.length ? prices.reduce((total, price) => total + price, 0) / prices.length : value.usedPrice, createdAt: value.createdAt ?? new Date().toISOString(), updatedAt: new Date().toISOString() };
+  // rodStorageFields also mirrors the used prices into lengthPrices / purchaseLengthPrices /
+  // saleLengthPrices, which tabs still open on the previous version read.
+  return { ...value, ...rodStorageFields(value), createdAt: value.createdAt ?? new Date().toISOString(), updatedAt: new Date().toISOString() };
 }
+/** Document data of a reviewed rod that does not exist yet. */
+export function importedRodData(entry: RodImportPlanEntry, id: string, now: string) {
+  if (!entry.brandId) throw new Error(`‘${entry.brandName}’ 브랜드를 먼저 등록해주세요.`);
+  return { ...rodData({ id, name: entry.entry.name, brandId: entry.brandId, minValue: 18, maxValue: 60, usedPrice: 0, lengths: entry.lengths, usedLengthPrices: entry.usedLengthPrices, newLengthPrices: entry.newLengthPrices, createdAt: now }), updatedAt: now };
+}
+/**
+ * Only the fields a fill-only import changes on an existing rod. The price maps are written whole,
+ * not as dotted field paths: most production documents are old-shape without `usedLengthPrices`, and
+ * creating that field with only the added keys would hide the prices still stored in the purchase map.
+ */
+export function importedRodUpdate(entry: Pick<RodImportPlanEntry, 'lengths' | 'usedLengthPrices' | 'newLengthPrices'>, rod: FishingRod, now: string) {
+  const { lengths, usedLengthPrices, newLengthPrices, usedPrice, minValue, maxValue, lengthPrices, purchaseLengthPrices, saleLengthPrices } = rodStorageFields({ ...rod, lengths: entry.lengths, usedLengthPrices: entry.usedLengthPrices, newLengthPrices: entry.newLengthPrices });
+  return { lengths, usedLengthPrices, newLengthPrices, usedPrice, minValue, maxValue, lengthPrices, purchaseLengthPrices, saleLengthPrices, updatedAt: now };
+}
+/** The part of a Firestore transaction the per-rod fill uses. */
+export interface RodFillTransaction<Reference> {
+  get(reference: Reference): Promise<{ exists(): boolean; id: string; data(): Record<string, unknown> | undefined }>;
+  update(reference: Reference, data: ReturnType<typeof importedRodUpdate>): unknown;
+}
+/**
+ * Read-modify-write of one existing rod inside a transaction: the fill-only rule is applied again to
+ * the fresh document, so a price entered by someone else after the preview is never overwritten.
+ * Returns whether anything was written; a deleted rod or a rod with nothing left to add is untouched.
+ */
+export async function fillImportedRod<Reference>(transaction: RodFillTransaction<Reference>, reference: Reference, entry: ReviewedRod, now: string): Promise<boolean> {
+  const snapshot = await transaction.get(reference);
+  const data = snapshot.exists() ? snapshot.data() : undefined;
+  if (!data) return false;
+  const rod = normalizeFishingRod(data, snapshot.id);
+  const fill = planRodFill(rod, entry);
+  if (fill.action !== 'update') return false;
+  transaction.update(reference, importedRodUpdate(fill, rod, now));
+  return true;
+}
+const ROD_FILL_GROUP = 10;
 function quoteData(input: QuoteInput) {
   validateQuote(input);
   const totals = quoteTotals(input.items);
@@ -224,6 +262,60 @@ export class FirebaseRepository implements AppRepository {
     });
   }
   async saveRod(rod: FishingRod) { this.authorize(); await setDoc(doc(this.database,'fishing_rods',documentId(rod.id)),rodData(rod)); }
+  async importRods(entries: readonly ReviewedRod[]): Promise<RodImportResult> {
+    this.authorize();
+    const values = validateReviewedRods(entries);
+    if (!values.length) return { created: 0, updated: 0, unchanged: 0, brandsCreated: 0 };
+    // Set once anything may have been committed, so a later failure tells staff a retry is safe.
+    let wrote = false;
+    try {
+      // Missing brands follow the createBrand rules and document IDs, inside one brand transaction.
+      const brandsCreated = await this.brandTransaction([...new Set(values.map(value => value.brand))], (transaction, brands) => {
+        const missing = planRodImport(brands, [], values).newBrands;
+        const now = new Date().toISOString();
+        for (const name of missing) {
+          const value = validateBrandInput({ name });
+          assertBrandAvailable(brands, value);
+          const id = brandDocumentId(value.name);
+          if (brands.some(brand => brand.id === id)) throw new Error(`‘${value.name}’ 브랜드 주소가 기존 데이터와 겹칩니다. 브랜드를 확인해주세요.`);
+          transaction.set(doc(this.database, 'brands', id), { ...value, createdAt: now, updatedAt: null });
+        }
+        return missing.length;
+      });
+      wrote = brandsCreated > 0;
+      // Plan again against the latest catalogue to find which rods to create and which to fill.
+      const [brandSnapshot, rodSnapshot] = await Promise.all([getDocs(collection(this.database, 'brands')), getDocs(collection(this.database, 'fishing_rods'))]);
+      this.authorize();
+      const brands = brandSnapshot.docs.map(value => normalizeBrand(value.data(), value.id));
+      const rods = rodSnapshot.docs.map(value => { const rod = normalizeFishingRod(value.data(), value.id); return { ...rod, brandId: resolveBrandId(brands, rod.brandId) }; });
+      const plan = planRodImport(brands, rods, values);
+      if (plan.newBrands.length) throw new Error('새 브랜드를 등록하지 못했습니다. 다시 시도해주세요.');
+      const now = new Date().toISOString();
+      const creates = plan.entries.filter(entry => entry.action === 'create');
+      for (let offset = 0; offset < creates.length; offset += 400) {
+        const batch = writeBatch(this.database);
+        for (const entry of creates.slice(offset, offset + 400)) { const id = crypto.randomUUID(); batch.set(doc(this.database, 'fishing_rods', id), importedRodData(entry, id, now)); }
+        this.authorize();
+        await batch.commit();
+        wrote = true;
+      }
+      // Existing rods: one read-modify-write transaction each, in small sequential groups.
+      const updates = plan.entries.filter(entry => entry.action === 'update');
+      let updated = 0;
+      for (let offset = 0; offset < updates.length; offset += ROD_FILL_GROUP) {
+        const results = await Promise.allSettled(updates.slice(offset, offset + ROD_FILL_GROUP).map(entry => runTransaction(this.database, transaction => {
+          this.authorize();
+          return fillImportedRod<DocumentReference<DocumentData>>(transaction, doc(this.database, 'fishing_rods', documentId(entry.rodId!)), entry.entry, now);
+        })));
+        for (const result of results) if (result.status === 'fulfilled' && result.value) { updated += 1; wrote = true; }
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
+      }
+      return { created: creates.length, updated, unchanged: plan.unchanged + updates.length - updated, brandsCreated };
+    } catch (error) {
+      throw wrote ? new RodImportPartialError(error) : error;
+    }
+  }
   async deleteRod(id: string) { this.authorize(); await deleteDoc(doc(this.database,'fishing_rods',documentId(id))); }
   private async replace<T extends {id: string}>(path: string, values: T[]) {
     this.authorize();

@@ -13,8 +13,10 @@ import {
 } from "../src/lib/domain";
 import { isDemoMode } from "../src/lib/firebase";
 import { calculateEquipmentQuoteItem, createEquipmentPreset, equipmentOptionSnapshots, type EquipmentCategory, type EquipmentProduct } from "../src/lib/equipment";
+import { planRodImport, validateReviewedRods } from "../src/lib/rod-import";
 import {
   FirebaseRepository,
+  fillImportedRod,
   QuoteConflictError,
   type AppRepository,
   type QuoteInput,
@@ -118,8 +120,8 @@ describe("preview repository data compatibility", () => {
     });
     await repository.replaceRods([legacy]);
     const [restored] = await readRods(repository);
-    assert.deepEqual(restored.purchaseLengthPrices, { "18": 12000, "20": 16000 });
-    assert.deepEqual(restored.saleLengthPrices, restored.purchaseLengthPrices);
+    assert.deepEqual(restored.usedLengthPrices, { "18": 12000, "20": 16000 });
+    assert.deepEqual(restored.newLengthPrices, {});
     assert.equal(restored.usedPrice, 14000);
 
     const saved = await readQuote(repository, "sample-quote");
@@ -141,8 +143,8 @@ describe("preview repository data compatibility", () => {
     await repository.saveRod({
       ...rod,
       name: "변경된 낚시대 이름",
-      purchaseLengthPrices: { "32": 999000 },
-      saleLengthPrices: { "32": 1999000 },
+      usedLengthPrices: { "32": 999000 },
+      newLengthPrices: { "32": 1999000 },
     });
     await repository.updateBrand("brand-1", "변경된 브랜드");
     await repository.deleteRod("rod-1");
@@ -281,6 +283,7 @@ describe("Firebase authorization happens before SDK access", () => {
     await assert.rejects(repository.deleteRod(rod.id), authorizationError);
     await assert.rejects(repository.replaceBrands([brand]), authorizationError);
     await assert.rejects(repository.replaceRods([rod]), authorizationError);
+    await assert.rejects(repository.importRods([{ brand: brand.name, name: "독야", lengths: [18] }]), authorizationError);
     assert.throws(() => repository.watchBrands(() => {}, () => {}), authorizationError);
     assert.throws(() => repository.watchRods(() => {}, () => {}), authorizationError);
     assert.throws(() => repository.watchQuotes(() => {}, () => {}), authorizationError);
@@ -296,6 +299,54 @@ describe("Firebase authorization happens before SDK access", () => {
     await assert.rejects(repository.deleteQuote("quote-1"), authorizationError);
     await assert.rejects(repository.saveEquipmentCategory(createEquipmentPreset("tent")), authorizationError);
     await assert.rejects(repository.deleteEquipmentProduct("product"), authorizationError);
+  });
+});
+
+describe("reviewed rod fill inside a transaction", () => {
+  type Written = Record<string, unknown>;
+  function fakeTransaction(documents: Map<string, Record<string, unknown>>) {
+    const writes: Array<[string, Written]> = [];
+    return {
+      writes,
+      transaction: {
+        async get(reference: string) {
+          const data = documents.get(reference);
+          return { id: reference, exists: () => data !== undefined, data: () => (data === undefined ? undefined : structuredClone(data)) };
+        },
+        update(reference: string, data: Written) { writes.push([reference, data]); },
+      },
+    };
+  }
+  const brands: Brand[] = [{ id: "brand-1", name: "송원" }];
+  const entry = validateReviewedRods([{ brand: "송원", name: "독야1", lengths: [28, 30, 34], usedPrices: { "28": 99000, "30": 90000, "34": 120000 } }])[0];
+  const previewed = { name: "독야1", brandId: "brand-1", lengths: [28, 30], usedLengthPrices: { "28": 85000, "30": 0 } };
+
+  it("leaves a price that became positive after the preview untouched", async () => {
+    const plan = planRodImport(brands, [normalizeFishingRod(previewed, "rod-1")], [entry]);
+    assert.deepEqual(plan.entries[0].addedUsedPrices, { "30": 90000, "34": 120000 }, "The preview still saw 30칸 as blank");
+    // Another staff member enters 30칸 before the write.
+    const { transaction, writes } = fakeTransaction(new Map([["rod-1", { ...previewed, usedLengthPrices: { "28": 85000, "30": 77000 } }]]));
+    assert.equal(await fillImportedRod(transaction, "rod-1", entry, "2026-12-07T00:00:00.000Z"), true);
+    assert.equal(writes.length, 1);
+    const written = writes[0][1];
+    assert.deepEqual(written.usedLengthPrices, { "28": 85000, "30": 77000, "34": 120000 });
+    assert.deepEqual(written.purchaseLengthPrices, written.usedLengthPrices, "Legacy maps mirror the complete used map");
+    assert.deepEqual(written.lengths, [28, 30, 34]);
+  });
+
+  it("writes nothing when the fresh document has nothing to add or was deleted", async () => {
+    const complete = { ...previewed, lengths: [28, 30, 34], usedLengthPrices: { "28": 85000, "30": 77000, "34": 1 } };
+    const { transaction, writes } = fakeTransaction(new Map([["rod-1", complete]]));
+    assert.equal(await fillImportedRod(transaction, "rod-1", entry, "2026-12-07T00:00:00.000Z"), false);
+    assert.equal(await fillImportedRod(transaction, "rod-gone", entry, "2026-12-07T00:00:00.000Z"), false);
+    assert.equal(writes.length, 0);
+  });
+
+  it("keeps prices of an old-shape document that has only the purchase map", async () => {
+    const oldShape = { name: "독야1", brandId: "brand-1", purchaseLengthPrices: { "28": 85000 }, lengthPrices: { "28": 85000 } };
+    const { transaction, writes } = fakeTransaction(new Map([["rod-1", oldShape]]));
+    assert.equal(await fillImportedRod(transaction, "rod-1", entry, "2026-12-07T00:00:00.000Z"), true);
+    assert.deepEqual(writes[0][1].usedLengthPrices, { "28": 85000, "30": 90000, "34": 120000 }, "The whole used map is written, not only the added keys");
   });
 });
 

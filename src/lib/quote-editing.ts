@@ -91,7 +91,7 @@ export function createSavedRodGroupEditor(
   if (catalogRod?.id === identity.fishingRodId) {
     for (const length of availableLengths(catalogRod)) {
       if (savedLengths.has(length)) continue;
-      const unitPrice = priceForLength(catalogRod, length, mode);
+      const unitPrice = priceForLength(catalogRod, length);
       const item: RodQuoteItem = { fishingRodId: identity.fishingRodId, fishingRodName: identity.fishingRodName,
         brandName: identity.brandName, length, quantity: 0, unitPrice, rate: .7,
         finalUnitPrice: adjustedUnitPrice(unitPrice, .7, mode) };

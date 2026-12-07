@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Building2, ChevronDown, Download, FileJson, Layers3, Pencil, Plus, RotateCcw, Search, Trash2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Building2, ChevronDown, ChevronRight, Download, FileJson, Layers3, Pencil, Plus, RotateCcw, Search, Trash2, Upload } from "lucide-react";
 import { useApp } from "@/lib/app-context";
 import { useEquipmentCatalog } from "@/lib/equipment-context";
-import { availableLengths, normalizeBrand, normalizeFishingRod, priceForLength, type Brand, type FishingRod, type PriceMap } from "@/lib/domain";
+import { availableLengths, normalizeBrand, normalizeFishingRod, type Brand, type FishingRod, type PriceMap } from "@/lib/domain";
+import { planRodImport, validateReviewedRods, type ReviewedRod, type RodImportPlan, type RodImportPlanEntry } from "@/lib/rod-import";
 import { brandKey, brandSearchText, matchesBrand, planBrandImport } from "@/lib/brands";
 import { brandReviewPending, confirmedBrandRecommendations, userConfirmedBrandRecommendations, userConfirmedBrandReviewItems } from "@/lib/brand-recommendations";
 import { formatDateTime, formatMoney } from "@/lib/format";
@@ -100,9 +101,16 @@ export function BrandManagement() {
   </>;
 }
 
-type PriceInputs = Record<string, { purchase: string; sale: string }>;
+type PriceType = "new" | "used";
+type PriceInputs = Record<string, Record<PriceType, string>>;
+const priceLabels: Record<PriceType, string> = { new: "신품가", used: "중고 판매가" };
+const emptyPrices = (): Record<PriceType, string> => ({ new: "", used: "" });
 function pricesForEditor(rod?: FishingRod): PriceInputs {
-  return Object.fromEntries((rod ? availableLengths(rod) : []).map((length) => [String(length), { purchase: String(priceForLength(rod!, length, "purchase")), sale: String(priceForLength(rod!, length, "sale")) }]));
+  if (!rod) return {};
+  // A rod priced only by the legacy average shows that price on every length, as quotes use it.
+  const legacy = !Object.keys(rod.usedLengthPrices).length && rod.usedPrice > 0 ? String(rod.usedPrice) : "";
+  const entered = (prices: PriceMap, length: number, fallback = "") => prices[length] === undefined ? fallback : String(prices[length]);
+  return Object.fromEntries(availableLengths(rod).map((length) => [String(length), { new: entered(rod.newLengthPrices, length), used: entered(rod.usedLengthPrices, length, legacy) }]));
 }
 function RodEditor({ rod, onClose }: { rod?: FishingRod; onClose: () => void }) {
   const { brands, repository, notify } = useApp();
@@ -112,7 +120,7 @@ function RodEditor({ rod, onClose }: { rod?: FishingRod; onClose: () => void }) 
   const [minimum, setMinimum] = useState(String(rod?.minValue ?? 18));
   const [maximum, setMaximum] = useState(String(rod?.maxValue ?? 60));
   const [customLength, setCustomLength] = useState("");
-  const [bulkTarget, setBulkTarget] = useState("both");
+  const [bulkTarget, setBulkTarget] = useState<PriceType>("used");
   const [bulkLength, setBulkLength] = useState(() => rod ? String(availableLengths(rod)[0] ?? "") : "");
   const [bulkBase, setBulkBase] = useState("");
   const [bulkStep, setBulkStep] = useState("0");
@@ -122,12 +130,12 @@ function RodEditor({ rod, onClose }: { rod?: FishingRod; onClose: () => void }) 
   const [error, setError] = useState("");
   const lengths = Object.keys(prices).map(Number).sort((a, b) => a - b);
   const baseLength = lengths.includes(Number(bulkLength)) ? Number(bulkLength) : Number.NaN;
-  const changePrice = (length: number, type: "purchase" | "sale", value: string) => setPrices((previous) => ({ ...previous, [length]: { ...previous[length], [type]: value } }));
+  const changePrice = (length: number, type: PriceType, value: string) => setPrices((previous) => ({ ...previous, [length]: { ...previous[length], [type]: value } }));
   function applyRange() {
     const start = Number(minimum), end = Number(maximum);
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end > 200 || start > end) { setError("칸수 범위는 1~200 사이에서 최소값부터 최대값 순서로 입력해주세요."); return; }
     const next: PriceInputs = {};
-    for (let length = start; length <= end; length += 2) next[length] = prices[length] ?? { purchase: "", sale: "" };
+    for (let length = start; length <= end; length += 2) next[length] = prices[length] ?? emptyPrices();
     if (!next[bulkLength]) { setBulkLength(String(start)); setBulkBase(""); }
     setPrices(next); setError("");
   }
@@ -135,58 +143,58 @@ function RodEditor({ rod, onClose }: { rod?: FishingRod; onClose: () => void }) 
     const length = Number(customLength);
     if (!Number.isInteger(length) || length < 1 || length > 200) { setError("추가할 칸수를 1~200 사이의 정수로 입력해주세요."); return; }
     if (!lengths.length) setBulkLength(String(length));
-    setPrices((previous) => ({ ...previous, [length]: previous[length] ?? { purchase: "", sale: "" } })); setCustomLength(""); setError("");
+    setPrices((previous) => ({ ...previous, [length]: previous[length] ?? emptyPrices() })); setCustomLength(""); setError("");
   }
   function removeLength(length: number) {
     setPrices(previous => { const next = { ...previous }; delete next[length]; return next; });
     if (length === baseLength) { setBulkLength(""); setBulkBase(""); }
     setError("");
   }
-  function nextPrice(event: KeyboardEvent<HTMLInputElement>, length: number, type: "purchase" | "sale") {
+  function nextPrice(event: KeyboardEvent<HTMLInputElement>, length: number, type: PriceType) {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
     const form = event.currentTarget.form;
-    const nextLength = type === "purchase" ? length : lengths[lengths.indexOf(length) + 1];
+    const nextLength = type === "new" ? length : lengths[lengths.indexOf(length) + 1];
     if (nextLength !== undefined) {
-      form?.querySelector<HTMLInputElement>(`[data-price-length="${nextLength}"][data-price-type="${type === "purchase" ? "sale" : "purchase"}"]`)?.focus();
+      form?.querySelector<HTMLInputElement>(`[data-price-length="${nextLength}"][data-price-type="${type === "new" ? "used" : "new"}"]`)?.focus();
     } else {
       form?.ownerDocument.querySelector<HTMLButtonElement>('button[form="rod-editor"][type="submit"]')?.focus();
     }
   }
   function resetPrices() {
     setPrices({}); setMinimum(""); setMaximum(""); setCustomLength("");
-    setBulkLength(""); setBulkBase(""); setBulkStep(""); setBulkTarget("both");
+    setBulkLength(""); setBulkBase(""); setBulkStep(""); setBulkTarget("used");
     setError(""); setResetConfirm(false); setLengthToolsOpen(true);
   }
   function applyBulk() {
     try {
       if (!bulkBase.trim() || !bulkStep.trim()) throw new Error("기준 금액과 칸수별 가격 차이를 입력해주세요. 같은 가격으로 설정하려면 가격 차이를 0원으로 입력하세요.");
       const generated = generateSteppedRodPrices(lengths, baseLength, Number(bulkBase), Number(bulkStep));
-      setPrices(previous => Object.fromEntries(lengths.map(length => [length, {
-        purchase: bulkTarget !== "sale" ? String(generated[length]) : previous[length].purchase,
-        sale: bulkTarget !== "purchase" ? String(generated[length]) : previous[length].sale,
-      }])));
+      setPrices(previous => Object.fromEntries(lengths.map(length => [length, { ...previous[length], [bulkTarget]: String(generated[length]) }])));
       setError("");
     } catch (failure) { setError(failure instanceof Error ? failure.message : "가격 자동 설정 값을 확인해주세요."); }
   }
   function changeBulkLength(value: string) {
     setBulkLength(value);
-    setBulkBase(prices[value]?.[bulkTarget === "sale" ? "sale" : "purchase"] ?? "");
+    setBulkBase(prices[value]?.[bulkTarget] ?? "");
     setError("");
   }
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!repository || busy) return;
     if (!name.trim() || !brandId || !lengths.length) { setError("브랜드, 낚시대명과 한 개 이상의 칸수를 입력해주세요."); return; }
-    const purchase: PriceMap = {}, sale: PriceMap = {};
-    for (const length of lengths) {
-      const input = prices[length], purchasePrice = Number(input.purchase), salePrice = Number(input.sale);
-      if (!input.purchase.trim() || !input.sale.trim() || !Number.isFinite(purchasePrice) || !Number.isFinite(salePrice) || purchasePrice < 0 || salePrice < 0) { setError(`${length}칸의 매입가와 판매가를 0 이상으로 입력해주세요.`); return; }
-      purchase[length] = purchasePrice; sale[length] = salePrice;
+    // Blank means not entered; a filled price must be a number of 0 or more.
+    const entered: Record<PriceType, PriceMap> = { new: {}, used: {} };
+    for (const length of lengths) for (const type of ["new", "used"] as const) {
+      const value = prices[length][type].trim(), amount = Number(value);
+      if (!value) continue;
+      if (!Number.isFinite(amount) || amount < 0) { setError(`${length}칸의 ${priceLabels[type]}는 0 이상의 숫자로 입력해주세요.`); return; }
+      entered[type][length] = amount;
     }
+    const used = Object.values(entered.used);
     setBusy(true); setError("");
     try {
-      await repository.saveRod({ id: rod?.id ?? crypto.randomUUID(), name: name.trim(), brandId, minValue: lengths[0], maxValue: lengths[lengths.length - 1], usedPrice: Object.values(sale).reduce((total, price) => total + price, 0) / lengths.length, lengthPrices: sale, purchaseLengthPrices: purchase, saleLengthPrices: sale, createdAt: rod?.createdAt ?? new Date().toISOString(), updatedAt: rod ? new Date().toISOString() : null });
+      await repository.saveRod({ id: rod?.id ?? crypto.randomUUID(), name: name.trim(), brandId, minValue: lengths[0], maxValue: lengths[lengths.length - 1], usedPrice: used.length ? used.reduce((total, price) => total + price, 0) / used.length : 0, lengths, usedLengthPrices: entered.used, newLengthPrices: entered.new, createdAt: rod?.createdAt ?? new Date().toISOString(), updatedAt: rod ? new Date().toISOString() : null });
       notify("낚시대 가격표를 저장했습니다.", "success"); onClose();
     } catch { setError("가격표를 저장하지 못했습니다. 잠시 후 다시 시도해주세요."); }
     finally { setBusy(false); }
@@ -197,12 +205,101 @@ function RodEditor({ rod, onClose }: { rod?: FishingRod; onClose: () => void }) 
     }}>
       <div className={styles.twoColumns}><Field label="브랜드"><select required value={brandId} onChange={(event) => setBrandId(event.target.value)} disabled={busy}><option value="">브랜드 선택</option>{rod && !brands.some((brand) => brand.id === rod.brandId) && <option value={rod.brandId}>삭제된 브랜드 ({rod.brandId})</option>}{brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select></Field><Field label="낚시대명"><Input autoFocus required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} disabled={busy} placeholder="낚시대 이름" /></Field></div>
       <div className={styles.editorTools}><details className={styles.toolDisclosure} open={lengthToolsOpen} onToggle={event => setLengthToolsOpen(event.currentTarget.open)}><summary><span>칸수 구성 <small>{lengths.length}개 선택</small></span><ChevronDown size={15} /></summary><div className={styles.toolContent}><p className={styles.toolHint}>범위는 2칸 간격으로 추가합니다.</p><div className={styles.rangeRow}><Field label="최소 칸수"><Input type="number" min={1} max={200} step={1} value={minimum} onChange={(event) => setMinimum(event.target.value)} disabled={busy} /></Field><Field label="최대 칸수"><Input type="number" min={1} max={200} step={1} value={maximum} onChange={(event) => setMaximum(event.target.value)} disabled={busy} /></Field><Button variant="secondary" type="button" disabled={busy} onClick={applyRange}>범위 적용</Button></div><div className={styles.customLength}><Input aria-label="개별 칸수" placeholder="개별 칸수" type="number" min={1} max={200} step={1} value={customLength} onChange={(event) => setCustomLength(event.target.value)} disabled={busy} /><Button variant="secondary" type="button" disabled={busy} onClick={addLength}><Plus size={15} />칸수 추가</Button></div></div></details>
-      <details className={styles.toolDisclosure} open={!rod}><summary><span><span>가격 일괄 입력</span> <small>기준 칸수로 자동 설정</small></span><ChevronDown size={15} /></summary><div className={styles.toolContent}><p className={styles.toolHint}>기준 칸수보다 긴 칸수는 더하고, 짧은 칸수는 뺍니다. 선택한 칸수의 순서마다 가격 차이를 적용하며, 0원 미만은 0원으로 설정합니다.</p><div className={styles.bulkGrid}><Field label="적용 대상"><select value={bulkTarget} onChange={(event) => setBulkTarget(event.target.value)} disabled={busy}><option value="both">매입가·판매가</option><option value="purchase">매입가</option><option value="sale">판매가</option></select></Field><Field label="기준 칸수"><select value={Number.isFinite(baseLength) ? String(baseLength) : ""} onChange={event => changeBulkLength(event.target.value)} disabled={busy || !lengths.length}>{!Number.isFinite(baseLength) && <option value="">{lengths.length ? "기준 칸수를 선택하세요" : "칸수를 먼저 추가하세요"}</option>}{lengths.map(length => <option key={length} value={length}>{length}칸</option>)}</select></Field><Field label="기준 금액"><Input type="number" min={0} step="any" value={bulkBase} onChange={(event) => setBulkBase(event.target.value)} placeholder="원" disabled={busy} /></Field><Field label="칸수별 가격 차이"><Input type="number" min={0} step="any" value={bulkStep} onChange={(event) => setBulkStep(event.target.value)} disabled={busy} /></Field></div><Button variant="secondary" type="button" onClick={applyBulk} disabled={busy || !lengths.length}>선택 칸수에 적용</Button></div></details></div>
-      <div className={styles.priceHeading}><div><h3>칸수별 가격표</h3><span>가격 입력 후 Enter: 다음 가격 · 마지막 입력 후 저장 버튼으로 이동</span></div><Button variant="ghost" disabled={busy} onClick={() => setResetConfirm(true)}><RotateCcw size={14} />칸수·가격 초기화</Button></div>
+      <details className={styles.toolDisclosure} open={!rod}><summary><span><span>가격 일괄 입력</span> <small>기준 칸수로 자동 설정</small></span><ChevronDown size={15} /></summary><div className={styles.toolContent}><p className={styles.toolHint}>기준 칸수보다 긴 칸수는 더하고, 짧은 칸수는 뺍니다. 선택한 칸수의 순서마다 가격 차이를 적용하며, 0원 미만은 0원으로 설정합니다.</p><div className={styles.bulkGrid}><Field label="적용 대상"><select value={bulkTarget} onChange={(event) => setBulkTarget(event.target.value as PriceType)} disabled={busy}><option value="used">중고 판매가</option><option value="new">신품가</option></select></Field><Field label="기준 칸수"><select value={Number.isFinite(baseLength) ? String(baseLength) : ""} onChange={event => changeBulkLength(event.target.value)} disabled={busy || !lengths.length}>{!Number.isFinite(baseLength) && <option value="">{lengths.length ? "기준 칸수를 선택하세요" : "칸수를 먼저 추가하세요"}</option>}{lengths.map(length => <option key={length} value={length}>{length}칸</option>)}</select></Field><Field label="기준 금액"><Input type="number" min={0} step="any" value={bulkBase} onChange={(event) => setBulkBase(event.target.value)} placeholder="원" disabled={busy} /></Field><Field label="칸수별 가격 차이"><Input type="number" min={0} step="any" value={bulkStep} onChange={(event) => setBulkStep(event.target.value)} disabled={busy} /></Field></div><Button variant="secondary" type="button" onClick={applyBulk} disabled={busy || !lengths.length}>선택 칸수에 적용</Button></div></details></div>
+      <div className={styles.priceHeading}><div><h3>칸수별 가격표</h3><span>빈칸은 미입력 · Enter: 다음 가격 · 마지막 입력 후 저장 버튼으로 이동</span></div><Button variant="ghost" disabled={busy} onClick={() => setResetConfirm(true)}><RotateCcw size={14} />칸수·가격 초기화</Button></div>
       {resetConfirm && <div className={styles.resetPrices} role="group" aria-label="칸수·가격 초기화 확인"><p>선택한 칸수와 가격을 모두 비울까요? 브랜드와 낚시대명은 유지합니다.</p><div><Button variant="secondary" disabled={busy} onClick={() => setResetConfirm(false)}>초기화 취소</Button><Button variant="danger" disabled={busy} onClick={resetPrices}>모두 초기화</Button></div></div>}
-      {lengths.length ? <div className={`${styles.tableScroll} ${styles.priceTableScroll}`}><table className={`${styles.table} ${styles.priceTable}`}><thead><tr><th>칸수</th><th>매입가 (원)</th><th>판매가 (원)</th><th><span className={styles.srOnly}>칸수 삭제</span></th></tr></thead><tbody>{lengths.map((length) => <tr key={length}><th scope="row">{length}칸</th><td><Input aria-label={`${length}칸 매입가`} data-price-length={length} data-price-type="purchase" type="number" required min={0} step="any" value={prices[length].purchase} onKeyDown={event => nextPrice(event, length, "purchase")} onChange={(event) => changePrice(length, "purchase", event.target.value)} disabled={busy} /></td><td><Input aria-label={`${length}칸 판매가`} data-price-length={length} data-price-type="sale" type="number" required min={0} step="any" value={prices[length].sale} onKeyDown={event => nextPrice(event, length, "sale")} onChange={(event) => changePrice(length, "sale", event.target.value)} disabled={busy} /></td><td><Button variant="ghost" type="button" aria-label={`${length}칸 삭제`} disabled={busy} onClick={() => removeLength(length)}><Trash2 size={15} /></Button></td></tr>)}</tbody></table></div> : <div className={styles.notice}>범위를 적용하거나 칸수를 개별 추가해주세요.</div>}
+      {lengths.length ? <div className={`${styles.tableScroll} ${styles.priceTableScroll}`}><table className={`${styles.table} ${styles.priceTable}`}><thead><tr><th>칸수</th><th>신품가 (원)</th><th>중고 판매가 (원)</th><th><span className={styles.srOnly}>칸수 삭제</span></th></tr></thead><tbody>{lengths.map((length) => <tr key={length}><th scope="row">{length}칸</th>{(["new", "used"] as const).map(type => <td key={type}><Input aria-label={`${length}칸 ${priceLabels[type]}`} data-price-length={length} data-price-type={type} type="number" min={0} step="any" placeholder="미입력" value={prices[length][type]} onKeyDown={event => nextPrice(event, length, type)} onChange={(event) => changePrice(length, type, event.target.value)} disabled={busy} /></td>)}<td><Button variant="ghost" type="button" aria-label={`${length}칸 삭제`} disabled={busy} onClick={() => removeLength(length)}><Trash2 size={15} /></Button></td></tr>)}</tbody></table></div> : <div className={styles.notice}>범위를 적용하거나 칸수를 개별 추가해주세요.</div>}
       {error && <p className={styles.error} role="alert">{error}</p>}
     </form>
+  </Modal>;
+}
+
+function moneyRange(values: readonly number[]): string {
+  if (!values.length) return "—";
+  const minimum = Math.min(...values), maximum = Math.max(...values);
+  return minimum === maximum ? formatMoney(minimum) : `${formatMoney(minimum)} ~ ${formatMoney(maximum)}`;
+}
+
+type ImportFilter = "all" | "create" | "update";
+function ImportPrices({ prices }: { prices: PriceMap }) {
+  const values = Object.values(prices);
+  return values.length ? <><span>{moneyRange(values)}</span><small>{values.length}칸</small></> : <span className={styles.muted}>—</span>;
+}
+function ImportDetail({ entry }: { entry: RodImportPlanEntry }) {
+  const lengths = [...new Set([...entry.addedLengths, ...Object.keys(entry.addedNewPrices).map(Number), ...Object.keys(entry.addedUsedPrices).map(Number)])].sort((a, b) => a - b);
+  return <div className={styles.importDetail}>
+    {entry.entry.matchNames?.length ? <p>다른 표기 {entry.entry.matchNames.join(" · ")}</p> : null}
+    <table><thead><tr><th>칸수</th><th>신품가</th><th>중고 판매가</th></tr></thead><tbody>{lengths.map(length => <tr key={length}><th scope="row">{length}칸{entry.addedLengths.includes(length) && entry.action === "update" && <small> 추가</small>}</th><td>{entry.addedNewPrices[length] === undefined ? "—" : formatMoney(entry.addedNewPrices[length])}</td><td>{entry.addedUsedPrices[length] === undefined ? "—" : formatMoney(entry.addedUsedPrices[length])}</td></tr>)}</tbody></table>
+    {entry.entry.note && <p>메모 {entry.entry.note}</p>}
+  </div>;
+}
+
+function RodImportDialog({ onClose }: { onClose: () => void }) {
+  const { brands, rods, repository, notify, catalogLoading, catalogError } = useApp();
+  const [entries, setEntries] = useState<ReviewedRod[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [filter, setFilter] = useState<ImportFilter>("all");
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    // Loaded only when the dialog opens so the reviewed list stays out of the main bundle.
+    import("@/lib/data/reviewed-rods.json").then(module => { if (active) setEntries(validateReviewedRods(module.default)); })
+      .catch(failure => { if (active) setLoadError(failure instanceof Error ? failure.message : "검토 낚시대 목록을 불러오지 못했습니다."); });
+    return () => { active = false; };
+  }, []);
+  const planned = useMemo((): { plan: RodImportPlan | null; error: string } => {
+    if (!entries) return { plan: null, error: "" };
+    try { return { plan: planRodImport(brands, rods, entries), error: "" }; }
+    catch (failure) { return { plan: null, error: failure instanceof Error ? failure.message : "검토 낚시대 목록을 확인해주세요." }; }
+  }, [brands, rods, entries]);
+  const plan = planned.plan;
+  const pending = plan?.entries.filter(entry => entry.action !== "unchanged") ?? [];
+  const query = brandKey(search.trim());
+  const visible = pending.filter(entry => (filter === "all" || entry.action === filter) && (!query || brandKey([entry.brandName, entry.entry.brand, entry.entry.name, ...(entry.entry.matchNames ?? [])].join(" ")).includes(query)));
+  const selected = pending.filter(entry => !excluded.has(entry.key));
+  const selectedBrands = new Set(selected.flatMap(entry => entry.newBrand ? [brandKey(entry.newBrand)] : []));
+  const visibleSelected = visible.filter(entry => !excluded.has(entry.key)).length;
+  const available = !!repository && !catalogLoading && !catalogError && !busy;
+  const toggle = (key: string) => setExcluded(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; });
+  const toggleVisible = () => setExcluded(current => { const next = new Set(current); for (const entry of visible) { if (visibleSelected === visible.length) next.add(entry.key); else next.delete(entry.key); } return next; });
+  const toggleExpanded = (key: string) => setExpanded(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; });
+  async function register() {
+    if (!repository || busy || !selected.length) return;
+    setBusy(true); setError("");
+    try {
+      const result = await repository.importRods(selected.map(entry => entry.entry));
+      onClose();
+      notify(`낚시대 ${result.created}종을 추가하고 ${result.updated}종의 빈칸을 채웠습니다.${result.brandsCreated ? ` 새 브랜드 ${result.brandsCreated}개도 등록했습니다.` : ""}`, "success");
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "낚시대를 등록하지 못했습니다. 잠시 후 다시 시도해주세요."); }
+    finally { setBusy(false); }
+  }
+  const message = loadError || planned.error;
+  return <Modal wide title="검토 낚시대 등록" closeOnBackdrop={false} onClose={busy ? undefined : onClose} footer={<><Button variant="secondary" disabled={busy} onClick={onClose}>취소</Button><Button disabled={!available || !selected.length} onClick={register}>{busy ? "등록 중…" : `선택한 ${selected.length}종 등록`}</Button></>}>
+    {message ? <p className={styles.error} role="alert">{message}</p> : !plan ? <div className={styles.notice} role="status">검토 낚시대 목록을 불러오는 중입니다.</div> : <>
+      <div className={styles.brandImportSummary}><strong>새 낚시대 {plan.created}종</strong><span>빈칸 보완 {plan.updated}종</span><span>이미 반영 {plan.unchanged}종</span><span>새 브랜드 {plan.newBrands.length}개</span></div>
+      <p className={styles.brandImportHint}>이미 입력한 가격은 바꾸지 않고 빈칸만 채웁니다. 0원으로 입력된 가격은 빈칸으로 봅니다. 신품가는 조사한 쇼핑몰 판매가이고, 중고 판매가는 우리 매장의 지난 판매글 중 가장 최근 가격입니다. 이상해 보이는 값은 확인한 뒤 등록해주세요.</p>
+      {pending.length ? <>
+        <div className={`${styles.filters} ${styles.importFilters}`}><select aria-label="처리 구분" value={filter} onChange={event => setFilter(event.target.value as ImportFilter)}><option value="all">전체 {pending.length}</option><option value="create">새로 등록 {plan.created}</option><option value="update">빈칸 보완 {plan.updated}</option></select><div className={styles.search}><Search size={17} /><Input aria-label="검토 낚시대 검색" type="search" placeholder="낚시대 또는 브랜드명" value={search} onChange={event => setSearch(event.target.value)} /></div><span className={styles.muted}>선택 {selected.length}종{selectedBrands.size ? ` · 새 브랜드 ${selectedBrands.size}개` : ""}</span></div>
+        {visible.length ? <div className={`${styles.tableScroll} ${styles.importTableScroll}`}><table className={`${styles.table} ${styles.rodImportTable}`}><thead><tr><th><label className={styles.importCheck}><input type="checkbox" aria-label="보이는 항목 모두 선택" checked={visibleSelected === visible.length} ref={element => { if (element) element.indeterminate = visibleSelected > 0 && visibleSelected < visible.length; }} onChange={toggleVisible} disabled={busy} /></label></th><th>브랜드</th><th>낚시대</th><th>처리</th><th>칸수</th><th>신품가</th><th>중고 판매가</th><th>출처</th></tr></thead><tbody>{visible.map(entry => {
+          const open = expanded.has(entry.key);
+          return [<tr key={entry.key} data-testid="rod-import-row">
+            <td><label className={styles.importCheck}><input type="checkbox" aria-label={`${entry.brandName} ${entry.entry.name} 등록`} checked={!excluded.has(entry.key)} onChange={() => toggle(entry.key)} disabled={busy} /></label></td>
+            <td><span className={styles.brandLabel}>{entry.brandName}</span>{entry.newBrand && <small className={styles.brandAliases}>새 브랜드</small>}</td>
+            <td><button type="button" className={styles.importExpand} aria-expanded={open} onClick={() => toggleExpanded(entry.key)}><ChevronRight size={14} /><strong>{entry.entry.name}</strong></button></td>
+            <td><span className={entry.action === "create" ? styles.importCreate : styles.muted}>{entry.action === "create" ? "새로 등록" : "빈칸 보완"}</span></td>
+            <td className={styles.importNumbers}>{entry.addedLengths.length ? <><span>{entry.action === "create" ? `${entry.addedLengths.length}개` : `+${entry.addedLengths.length}개`}</span><small>{entry.addedLengths.length > 1 ? `${entry.addedLengths[0]}–${entry.addedLengths[entry.addedLengths.length - 1]}` : entry.addedLengths[0]}칸</small></> : <span className={styles.muted}>—</span>}</td>
+            <td className={styles.importNumbers}><ImportPrices prices={entry.addedNewPrices} /></td>
+            <td className={styles.importNumbers}><ImportPrices prices={entry.addedUsedPrices} /></td>
+            <td><div className={styles.sourceLinks}>{entry.entry.newPriceSource && <a href={entry.entry.newPriceSource} target="_blank" rel="noreferrer">신품가 출처</a>}{entry.entry.usedPriceSource && <small className={styles.muted}>{entry.entry.usedPriceSource}</small>}{!entry.entry.newPriceSource && !entry.entry.usedPriceSource && <span className={styles.muted}>—</span>}</div></td>
+          </tr>, open && <tr key={`${entry.key}-detail`} className={styles.importDetailRow}><td colSpan={8}><ImportDetail entry={entry} /></td></tr>];
+        })}</tbody></table></div> : <div className={styles.notice}>검색 결과가 없습니다. 다른 이름으로 검색하거나 처리 구분을 바꿔보세요.</div>}
+      </> : <div className={styles.notice} role="status">등록할 낚시대가 없습니다. 검토 목록이 모두 가격표에 반영되어 있습니다.</div>}
+    </>}
+    {error && <p className={styles.error} role="alert">{error}</p>}
   </Modal>;
 }
 
@@ -218,7 +315,8 @@ export function RodManagement() {
     const brand = brands.find((value) => value.id === rod.brandId);
     return (!brandFilter || rod.brandId === brandFilter) && brandKey(`${rod.name} ${brand ? brandSearchText(brand) : brandName(rod.brandId)}`).includes(brandKey(search.trim()));
   });
-  function priceRange(rod: FishingRod, mode: "purchase" | "sale") { const prices = availableLengths(rod).map((length) => priceForLength(rod, length, mode)); if (!prices.length) return "—"; const minimum = Math.min(...prices), maximum = Math.max(...prices); return minimum === maximum ? formatMoney(minimum) : `${formatMoney(minimum)} ~ ${formatMoney(maximum)}`; }
+  const [importing, setImporting] = useState(false);
+  const usedPrices = (rod: FishingRod) => Object.keys(rod.usedLengthPrices).length || !(rod.usedPrice > 0) ? Object.values(rod.usedLengthPrices) : [rod.usedPrice];
   async function remove() {
     if (!repository || !deleting || busy) return;
     setBusy(true);
@@ -227,20 +325,21 @@ export function RodManagement() {
     finally { setBusy(false); }
   }
   return <>
-    <PageHeading title="낚시대 관리" description="낚시대 종류와 칸수별 매입·판매 가격을 관리합니다." action={<Button onClick={() => setEditor("new")} disabled={!repository || !brands.length}><Plus size={17} />낚시대 추가</Button>} />
+    <PageHeading title="낚시대 관리" description="낚시대 종류와 칸수별 신품가·중고 판매가를 관리합니다. 견적은 중고 판매가를 기준으로 계산합니다." action={<><Button variant="secondary" onClick={() => setImporting(true)} disabled={!repository || catalogLoading || !!catalogError}><Upload size={16} />검토 낚시대 등록</Button><Button onClick={() => setEditor("new")} disabled={!repository || !brands.length}><Plus size={17} />낚시대 추가</Button></>} />
     <CatalogStatus />
     {!brands.length && !catalogLoading && <div className={styles.notice}>낚시대를 추가하려면 먼저 브랜드를 등록해주세요.</div>}
     <section className={styles.panel}><div className={styles.toolbar}><div><strong>등록 낚시대</strong><span>{search || brandFilter ? `${filtered.length} / ${rods.length}` : rods.length}종</span></div><div className={styles.filters}><select aria-label="브랜드 필터" value={brandFilter} onChange={(event) => setBrandFilter(event.target.value)}><option value="">모든 브랜드</option>{brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select><div className={styles.search}><Search size={17} /><Input aria-label="낚시대 검색" type="search" placeholder="낚시대 또는 브랜드명" value={search} onChange={(event) => setSearch(event.target.value)} /></div></div></div>
-      {filtered.length ? <div className={styles.tableScroll}><table className={`${styles.table} ${styles.rodTable}`}><thead><tr><th>브랜드</th><th>낚시대</th><th>칸수 구성</th><th>매입가</th><th>판매가</th><th className={styles.actionsHeading}>관리</th></tr></thead><tbody>{filtered.map((rod) => { const lengths = availableLengths(rod); return <tr key={rod.id}>
+      {filtered.length ? <div className={styles.tableScroll}><table className={`${styles.table} ${styles.rodTable}`}><thead><tr><th>브랜드</th><th>낚시대</th><th>칸수 구성</th><th>신품가</th><th>중고 판매가</th><th className={styles.actionsHeading}>관리</th></tr></thead><tbody>{filtered.map((rod) => { const lengths = availableLengths(rod); return <tr key={rod.id}>
         <td className={styles.rodBrand}><span className={styles.brandLabel}>{brandName(rod.brandId)}</span></td>
         <td className={styles.rodName}><button type="button" onClick={() => setEditor(rod)} disabled={!repository}>{rod.name}</button></td>
         <td className={styles.rodLengths}><span>{lengths.length}개</span>{lengths.length ? <small>{lengths[0]}–{lengths[lengths.length - 1]}칸</small> : null}</td>
-        <td className={styles.rodPrice} data-label="매입가">{priceRange(rod, "purchase")}</td>
-        <td className={styles.rodPrice} data-label="판매가">{priceRange(rod, "sale")}</td>
+        <td className={styles.rodPrice} data-label="신품가">{moneyRange(Object.values(rod.newLengthPrices))}</td>
+        <td className={styles.rodPrice} data-label="중고 판매가">{moneyRange(usedPrices(rod))}</td>
         <td className={styles.rodActions}><div className={styles.actions}><Button variant="ghost" aria-label={`${rod.name} 수정`} disabled={!repository} onClick={() => setEditor(rod)}><Pencil size={15} /><span className={styles.actionLabel}>수정</span></Button><Button variant="ghost" className={styles.dangerAction} aria-label={`${rod.name} 삭제`} disabled={!repository} onClick={() => setDeleting(rod)}><Trash2 size={15} /><span className={styles.srOnly}>삭제</span></Button></div></td>
-      </tr>; })}</tbody></table></div> : !catalogLoading && !catalogError ? <EmptyState title={search || brandFilter ? "검색 결과가 없습니다" : "등록된 낚시대가 없습니다"} description={search || brandFilter ? "검색어나 브랜드 필터를 바꿔보세요." : "낚시대와 칸수별 가격표를 등록해주세요."} /> : null}
+      </tr>; })}</tbody></table></div> : !catalogLoading && !catalogError ? <EmptyState title={search || brandFilter ? "검색 결과가 없습니다" : "등록된 낚시대가 없습니다"} description={search || brandFilter ? "검색어나 브랜드 필터를 바꿔보세요." : "낚시대와 칸수별 신품가·중고 판매가를 등록해주세요."} /> : null}
     </section>
     {editor && <RodEditor rod={editor === "new" ? undefined : editor} onClose={() => setEditor(null)} />}
+    {importing && <RodImportDialog onClose={() => setImporting(false)} />}
     {deleting && <ConfirmDelete title="낚시대 삭제" description={`‘${deleting.name}’ 낚시대를 삭제할까요? 저장된 견적의 이름과 당시 가격은 유지됩니다.`} busy={busy} onClose={() => setDeleting(null)} onConfirm={remove} />}
   </>;
 }
@@ -266,7 +365,8 @@ function parseRods(value: unknown, brands: Brand[]): FishingRod[] {
     const minimum = data.minValue, maximum = data.maxValue;
     if (typeof minimum !== "number" || typeof maximum !== "number" || !Number.isInteger(minimum) || !Number.isInteger(maximum) || minimum < 1 || maximum > 200 || minimum > maximum) throw new Error(`${label}: 칸수 범위를 1~200 사이에서 확인해주세요.`);
     if (data.usedPrice !== undefined && (typeof data.usedPrice !== "number" || !Number.isFinite(data.usedPrice) || data.usedPrice < 0)) throw new Error(`${label}: 기준 가격은 0 이상의 숫자여야 합니다.`);
-    for (const field of ["lengthPrices", "purchaseLengthPrices", "saleLengthPrices", "purchasePrices", "salePrices"]) validatePriceMap(data[field], `${label} ${field}`);
+    for (const field of ["usedLengthPrices", "newLengthPrices", "lengthPrices", "purchaseLengthPrices", "saleLengthPrices", "purchasePrices", "salePrices"]) validatePriceMap(data[field], `${label} ${field}`);
+    if (data.lengths !== undefined && (!Array.isArray(data.lengths) || data.lengths.some((length) => typeof length !== "number" || !Number.isInteger(length) || length < 1 || length > 200))) throw new Error(`${label}: 칸수 목록(lengths)은 1~200 정수 배열이어야 합니다.`);
     return normalizeFishingRod({ ...data, id, brandId, name: validText(data.name, `${label} 이름`) });
   });
 }

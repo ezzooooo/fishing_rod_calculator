@@ -11,6 +11,7 @@
 - Keep the existing Firebase Auth project and Firestore collections: `staff`, `brands`, `fishing_rods`, `quote_records`.
 - Only enabled staff can access data. System settings remain restricted to the existing administrator UID.
 - Preserve legacy rod price maps and quote snapshots. Purchase prices round down per unit to 1,000 won; sale prices round up per unit before quantity multiplication.
+- Rods store `lengths`, `usedLengthPrices` (중고 판매가, the base of both quote modes) and `newLengthPrices` (신품가, reference only); old documents read `purchaseLengthPrices`/`lengthPrices` as used prices, and saves mirror used prices into the three legacy maps. The reviewed rod import (`src/lib/rod-import.ts`) only adds missing rods/brands and fills blank or 0 prices; it never changes a positive price.
 - Equipment categories/products live in `equipment_categories` / `equipment_products`; only enabled staff can read/write them. Never seed production catalogues automatically.
 - Quote items are a true rod/equipment union. Only rods have a length; use the common item helpers and preserve legacy records without a kind as rods.
 - Equipment option groups and choices are data, not fixed category-specific fields. Keep stable IDs, explicit template merging, and per-quote component/name/price snapshots. Catalogue edits must not reprice existing quotes.

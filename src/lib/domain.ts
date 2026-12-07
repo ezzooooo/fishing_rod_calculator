@@ -24,10 +24,14 @@ export interface FishingRod {
   brandId: string;
   minValue: number;
   maxValue: number;
+  /** Legacy average; the base only for rods without any per-length used price. */
   usedPrice: number;
-  lengthPrices: PriceMap;
-  purchaseLengthPrices: PriceMap;
-  saleLengthPrices: PriceMap;
+  /** Explicit lineup, sorted and unique. */
+  lengths: number[];
+  /** 중고 판매가: the base price of purchase and sale quotes. */
+  usedLengthPrices: PriceMap;
+  /** 신품가: reference only, never part of a quote. */
+  newLengthPrices: PriceMap;
   createdAt?: string | null;
   updatedAt?: string | null;
 }
@@ -216,42 +220,65 @@ export function normalizeBrand(
   };
 }
 
-/** Retains legacy price maps while resolving the newer purchase/sale fields. */
+function isMap(value: unknown): boolean {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function sortedLengths(values: Iterable<number>): number[] {
+  return [...new Set(values)].sort((a, b) => a - b);
+}
+
+/**
+ * Reads both stored shapes. Old documents kept the used sale price in the purchase map
+ * (or legacy `lengthPrices`); their separate sale map held placeholders and is ignored.
+ */
 export function normalizeFishingRod(
   raw: Record<string, unknown>,
   id?: string,
 ): FishingRod {
-  const legacy = normalizePriceMap(raw.lengthPrices);
   const purchase = normalizePriceMap(raw.purchaseLengthPrices ?? raw.purchasePrices);
-  const sale = normalizePriceMap(raw.saleLengthPrices ?? raw.salePrices);
-  const purchasePrices = hasPrices(purchase) ? purchase : legacy;
-  const salePrices = hasPrices(sale)
-    ? sale
-    : hasPrices(legacy)
-      ? legacy
-      : purchasePrices;
+  const used = isMap(raw.usedLengthPrices)
+    ? normalizePriceMap(raw.usedLengthPrices)
+    : hasPrices(purchase) ? purchase : normalizePriceMap(raw.lengthPrices);
+  const created = normalizePriceMap(raw.newLengthPrices);
+  const stored = Array.isArray(raw.lengths)
+    ? raw.lengths.map((value) => numeric(value, Number.NaN)).filter((value) => Number.isInteger(value) && value >= 1 && value <= 200)
+    : [];
   return {
     id: id ?? text(raw.id),
     name: text(raw.name),
     brandId: text(raw.brandId),
     minValue: numeric(raw.minValue, 18),
     maxValue: numeric(raw.maxValue, 60),
-    usedPrice: numeric(raw.usedPrice, average(hasPrices(salePrices) ? salePrices : purchasePrices)),
-    lengthPrices: { ...(hasPrices(legacy) ? legacy : salePrices) },
-    purchaseLengthPrices: { ...purchasePrices },
-    saleLengthPrices: { ...salePrices },
+    usedPrice: numeric(raw.usedPrice, average(used)),
+    lengths: sortedLengths([...stored, ...Object.keys(used).map(Number), ...Object.keys(created).map(Number)]),
+    usedLengthPrices: used,
+    newLengthPrices: created,
     createdAt: normalizeDate(raw.createdAt),
     updatedAt: normalizeDate(raw.updatedAt),
   };
 }
 
+/** Stored price fields of a rod, shared by the editor save and the reviewed import. */
+export function rodStorageFields(rod: Pick<FishingRod, "lengths" | "usedLengthPrices" | "newLengthPrices" | "usedPrice" | "minValue" | "maxValue">) {
+  const lengths = sortedLengths([...rod.lengths, ...Object.keys(rod.usedLengthPrices).map(Number), ...Object.keys(rod.newLengthPrices).map(Number)]);
+  const used = { ...rod.usedLengthPrices };
+  return {
+    lengths,
+    usedLengthPrices: used,
+    newLengthPrices: { ...rod.newLengthPrices },
+    usedPrice: hasPrices(used) ? average(used) : rod.usedPrice,
+    minValue: lengths[0] ?? rod.minValue,
+    maxValue: lengths[lengths.length - 1] ?? rod.maxValue,
+    // Tabs still open on the previous version read these fields; keep them equal to the used prices.
+    lengthPrices: { ...used },
+    purchaseLengthPrices: { ...used },
+    saleLengthPrices: { ...used },
+  };
+}
+
 export function availableLengths(rod: FishingRod): number[] {
-  const lengths = new Set(
-    [rod.lengthPrices, rod.purchaseLengthPrices, rod.saleLengthPrices].flatMap(
-      (prices) => Object.keys(prices).map(Number),
-    ),
-  );
-  if (lengths.size > 0) return [...lengths].sort((a, b) => a - b);
+  if (rod.lengths.length > 0) return [...rod.lengths];
   const result: number[] = [];
   for (let length = rod.minValue; length <= rod.maxValue; length += 2) {
     result.push(length);
@@ -259,15 +286,16 @@ export function availableLengths(rod: FishingRod): number[] {
   return result;
 }
 
-export function priceForLength(
-  rod: FishingRod,
-  length: number,
-  mode: CalculationMode,
-): number {
-  const key = String(length);
-  return mode === "purchase"
-    ? (rod.purchaseLengthPrices[key] ?? rod.lengthPrices[key] ?? rod.saleLengthPrices[key] ?? rod.usedPrice)
-    : (rod.saleLengthPrices[key] ?? rod.lengthPrices[key] ?? rod.purchaseLengthPrices[key] ?? rod.usedPrice);
+/** 기준 단가 of both quote modes: the 중고 판매가 of the length. */
+export function priceForLength(rod: FishingRod, length: number): number {
+  const price = rod.usedLengthPrices[String(length)];
+  if (price !== undefined) return price;
+  return hasPrices(rod.usedLengthPrices) ? 0 : rod.usedPrice;
+}
+
+/** 신품가 for reference; null when it was not entered. */
+export function newPriceForLength(rod: FishingRod, length: number): number | null {
+  return rod.newLengthPrices[String(length)] ?? null;
 }
 
 export function modeLabel(mode: CalculationMode): string {
@@ -299,7 +327,7 @@ export function adjustedUnitPrice(
 export function quoteItemsFromDraft(draft: QuoteDraft): QuoteItem[] {
   const rods: RodQuoteItem[] = draft.rods.flatMap((group) =>
     group.calculations.filter((calculation) => calculation.quantity > 0).map((calculation) => {
-      const unitPrice = priceForLength(group.rod, calculation.length, draft.mode);
+      const unitPrice = priceForLength(group.rod, calculation.length);
       const rate = rateForMode(calculation, draft.mode);
       return {
         fishingRodId: group.rod.id,
@@ -455,9 +483,9 @@ export function upsertDraftRod(draft: QuoteDraft, group: QuoteDraftRod): QuoteDr
   if (calculations.length === 0) return removeDraftRod(draft, group.rod.id);
   const rod = {
     ...group.rod,
-    lengthPrices: { ...group.rod.lengthPrices },
-    purchaseLengthPrices: { ...group.rod.purchaseLengthPrices },
-    saleLengthPrices: { ...group.rod.saleLengthPrices },
+    lengths: [...group.rod.lengths],
+    usedLengthPrices: { ...group.rod.usedLengthPrices },
+    newLengthPrices: { ...group.rod.newLengthPrices },
   };
   const updated = { rod, brandName: group.brandName, calculations };
   const index = draft.rods.findIndex((existing) => existing.rod.id === rod.id);

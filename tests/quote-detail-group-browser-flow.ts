@@ -94,8 +94,8 @@ export async function quoteDetailGroupBrowserFlow(page: Page): Promise<void> {
   await page.getByRole("button", { name: "독야1 수정", exact: true }).click();
   const catalogEditor = page.getByRole("dialog", { name: "낚시대 수정", exact: true });
   await catalogEditor.getByLabel("낚시대명", { exact: true }).fill("현재 독야1");
-  await catalogEditor.getByLabel("32칸 매입가", { exact: true }).fill("200000");
-  await catalogEditor.getByLabel("28칸 매입가", { exact: true }).fill("90000");
+  await catalogEditor.getByLabel("32칸 중고 판매가", { exact: true }).fill("200000");
+  await catalogEditor.getByLabel("28칸 중고 판매가", { exact: true }).fill("90000");
   await catalogEditor.getByRole("button", { name: "가격표 저장", exact: true }).click();
   await catalogEditor.waitFor({ state: "hidden" });
   await navigate("견적 내역");

@@ -73,7 +73,7 @@ export async function quoteBrowserFlow(page: Page): Promise<void> {
   assert.equal(await page.getByRole("button", { name: "되돌리기", exact: true }).count(), 0);
 
   await page.getByRole("button", { name: "판매", exact: true }).click();
-  assert.equal(await total.textContent(), "449,000원", "sale must use independent default sale rates and round each unit upward");
+  assert.equal(await total.textContent(), "344,000원", "sale must start from the same used price with independent default sale rates and round each unit upward");
   await page.getByRole("button", { name: "매입", exact: true }).click();
   assert.equal(await total.textContent(), "327,000원", "returning to purchase must preserve purchase rates");
 

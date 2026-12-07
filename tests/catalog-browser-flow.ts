@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import type { Page } from "playwright";
+import { DemoRepository } from "../src/lib/demo-repository";
+import type { Brand, FishingRod } from "../src/lib/domain";
+import { formatMoney } from "../src/lib/format";
+import { planRodImport, validateReviewedRods } from "../src/lib/rod-import";
 
 /** Exercises the real catalog UI against the explicitly enabled demo repository. */
 export async function catalogBrowserFlow(page: Page): Promise<void> {
@@ -41,6 +45,8 @@ export async function catalogBrowserFlow(page: Page): Promise<void> {
     return records;
   }
 
+  await reviewedRodImportFlow(page, navigate, noHorizontalOverflow);
+
   await page.setViewportSize({ width: 1366, height: 768 });
   await navigate("브랜드 관리");
   await noHorizontalOverflow("desktop brands");
@@ -79,45 +85,50 @@ export async function catalogBrowserFlow(page: Page): Promise<void> {
   await rodDialog.getByLabel("최대 칸수", { exact: true }).fill("22");
   await rodDialog.getByRole("button", { name: "범위 적용", exact: true }).click();
   assert.ok(await rodDialog.getByLabel("기준 칸수", { exact: true }).isVisible(), "Automatic pricing should be discoverable when adding a rod");
-  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("both");
+  assert.deepEqual(await rodDialog.getByLabel("적용 대상", { exact: true }).locator("option").allInnerTexts(), ["중고 판매가", "신품가"], "Bulk pricing targets one column at a time");
+  assert.equal(await rodDialog.getByLabel("적용 대상", { exact: true }).inputValue(), "used");
+  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("new");
   await rodDialog.getByLabel("기준 칸수", { exact: true }).selectOption("20");
   await rodDialog.getByLabel("기준 금액", { exact: true }).fill("15000");
   await rodDialog.getByLabel("칸수별 가격 차이", { exact: true }).fill("5000");
   await rodDialog.getByRole("button", { name: "선택 칸수에 적용", exact: true }).click();
-  assert.equal(await rodDialog.getByLabel("18칸 매입가", { exact: true }).inputValue(), "10000");
-  assert.equal(await rodDialog.getByLabel("18칸 판매가", { exact: true }).inputValue(), "10000");
-  assert.equal(await rodDialog.getByLabel("20칸 매입가", { exact: true }).inputValue(), "15000");
-  assert.equal(await rodDialog.getByLabel("20칸 판매가", { exact: true }).inputValue(), "15000");
-  assert.equal(await rodDialog.getByLabel("22칸 매입가", { exact: true }).inputValue(), "20000");
-  assert.equal(await rodDialog.getByLabel("22칸 판매가", { exact: true }).inputValue(), "20000");
+  assert.equal(await rodDialog.getByLabel("18칸 중고 판매가", { exact: true }).inputValue(), "", "New-price generation must leave used prices blank");
+  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("used");
+  await rodDialog.getByRole("button", { name: "선택 칸수에 적용", exact: true }).click();
+  assert.equal(await rodDialog.getByLabel("18칸 신품가", { exact: true }).inputValue(), "10000");
+  assert.equal(await rodDialog.getByLabel("18칸 중고 판매가", { exact: true }).inputValue(), "10000");
+  assert.equal(await rodDialog.getByLabel("20칸 신품가", { exact: true }).inputValue(), "15000");
+  assert.equal(await rodDialog.getByLabel("20칸 중고 판매가", { exact: true }).inputValue(), "15000");
+  assert.equal(await rodDialog.getByLabel("22칸 신품가", { exact: true }).inputValue(), "20000");
+  assert.equal(await rodDialog.getByLabel("22칸 중고 판매가", { exact: true }).inputValue(), "20000");
 
-  await rodDialog.getByLabel("18칸 매입가", { exact: true }).press("Enter");
+  await rodDialog.getByLabel("18칸 신품가", { exact: true }).press("Enter");
   assert.ok(await rodDialog.isVisible(), "Enter in a complete price table must not save or close the editor");
-  assert.ok(await rodDialog.getByLabel("18칸 판매가", { exact: true }).evaluate(element => element === document.activeElement), "Purchase Enter must focus the same length's sale price");
+  assert.ok(await rodDialog.getByLabel("18칸 중고 판매가", { exact: true }).evaluate(element => element === document.activeElement), "New-price Enter must focus the same length's used price");
   await page.keyboard.press("7");
-  assert.equal(await rodDialog.getByLabel("18칸 판매가", { exact: true }).inputValue(), "7", "Enter navigation must select all of the next price");
-  await rodDialog.getByLabel("18칸 판매가", { exact: true }).fill("10000");
-  await rodDialog.getByLabel("18칸 판매가", { exact: true }).press("Enter");
-  assert.ok(await rodDialog.getByLabel("20칸 매입가", { exact: true }).evaluate(element => element === document.activeElement), "Sale Enter must focus the next length's purchase price");
-  await rodDialog.getByLabel("22칸 판매가", { exact: true }).press("Enter");
+  assert.equal(await rodDialog.getByLabel("18칸 중고 판매가", { exact: true }).inputValue(), "7", "Enter navigation must select all of the next price");
+  await rodDialog.getByLabel("18칸 중고 판매가", { exact: true }).fill("10000");
+  await rodDialog.getByLabel("18칸 중고 판매가", { exact: true }).press("Enter");
+  assert.ok(await rodDialog.getByLabel("20칸 신품가", { exact: true }).evaluate(element => element === document.activeElement), "Used-price Enter must focus the next length's new price");
+  await rodDialog.getByLabel("22칸 중고 판매가", { exact: true }).press("Enter");
   assert.ok(await rodDialog.isVisible(), "Enter in the last price must still require explicit save");
   assert.ok(await rodDialog.getByRole("button", { name: "가격표 저장", exact: true }).evaluate(element => element === document.activeElement), "Last price Enter must focus Save instead of Cancel");
 
-  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("sale");
+  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("used");
   await rodDialog.getByLabel("기준 금액", { exact: true }).fill("1000");
   await rodDialog.getByRole("button", { name: "선택 칸수에 적용", exact: true }).click();
-  assert.equal(await rodDialog.getByLabel("18칸 판매가", { exact: true }).inputValue(), "0", "Prices below zero must stop at zero");
-  assert.equal(await rodDialog.getByLabel("20칸 판매가", { exact: true }).inputValue(), "1000");
-  assert.equal(await rodDialog.getByLabel("22칸 판매가", { exact: true }).inputValue(), "6000");
-  assert.equal(await rodDialog.getByLabel("18칸 매입가", { exact: true }).inputValue(), "10000", "Sale-only generation must preserve purchase prices");
-  assert.equal(await rodDialog.getByLabel("20칸 매입가", { exact: true }).inputValue(), "15000");
-  assert.equal(await rodDialog.getByLabel("22칸 매입가", { exact: true }).inputValue(), "20000");
+  assert.equal(await rodDialog.getByLabel("18칸 중고 판매가", { exact: true }).inputValue(), "0", "Prices below zero must stop at zero");
+  assert.equal(await rodDialog.getByLabel("20칸 중고 판매가", { exact: true }).inputValue(), "1000");
+  assert.equal(await rodDialog.getByLabel("22칸 중고 판매가", { exact: true }).inputValue(), "6000");
+  assert.equal(await rodDialog.getByLabel("18칸 신품가", { exact: true }).inputValue(), "10000", "Used-only generation must preserve new prices");
+  assert.equal(await rodDialog.getByLabel("20칸 신품가", { exact: true }).inputValue(), "15000");
+  assert.equal(await rodDialog.getByLabel("22칸 신품가", { exact: true }).inputValue(), "20000");
   await rodDialog.getByLabel("기준 금액", { exact: true }).fill("");
   await rodDialog.getByRole("button", { name: "선택 칸수에 적용", exact: true }).click();
   await rodDialog.getByRole("alert").waitFor();
-  assert.equal(await rodDialog.getByLabel("18칸 판매가", { exact: true }).inputValue(), "0", "Invalid settings must leave every generated price unchanged");
-  assert.equal(await rodDialog.getByLabel("20칸 판매가", { exact: true }).inputValue(), "1000");
-  assert.equal(await rodDialog.getByLabel("22칸 판매가", { exact: true }).inputValue(), "6000");
+  assert.equal(await rodDialog.getByLabel("18칸 중고 판매가", { exact: true }).inputValue(), "0", "Invalid settings must leave every generated price unchanged");
+  assert.equal(await rodDialog.getByLabel("20칸 중고 판매가", { exact: true }).inputValue(), "1000");
+  assert.equal(await rodDialog.getByLabel("22칸 중고 판매가", { exact: true }).inputValue(), "6000");
 
   await rodDialog.getByRole("button", { name: "20칸 삭제", exact: true }).click();
   assert.equal(await rodDialog.getByLabel("기준 칸수", { exact: true }).inputValue(), "", "Deleting the anchor must require a new explicit selection");
@@ -125,17 +136,19 @@ export async function catalogBrowserFlow(page: Page): Promise<void> {
   await rodDialog.getByLabel("기준 금액", { exact: true }).fill("15000");
   await rodDialog.getByRole("button", { name: "선택 칸수에 적용", exact: true }).click();
   await rodDialog.getByRole("alert").waitFor();
-  assert.equal(await rodDialog.getByLabel("18칸 판매가", { exact: true }).inputValue(), "0", "Missing anchor selection must not overwrite existing prices");
-  assert.equal(await rodDialog.getByLabel("22칸 판매가", { exact: true }).inputValue(), "6000");
+  assert.equal(await rodDialog.getByLabel("18칸 중고 판매가", { exact: true }).inputValue(), "0", "Missing anchor selection must not overwrite existing prices");
+  assert.equal(await rodDialog.getByLabel("22칸 중고 판매가", { exact: true }).inputValue(), "6000");
   await rodDialog.getByLabel("개별 칸수", { exact: true }).fill("30");
   await rodDialog.getByRole("button", { name: "칸수 추가", exact: true }).click();
-  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("both");
+  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("new");
   await rodDialog.getByLabel("기준 칸수", { exact: true }).selectOption("22");
   await rodDialog.getByLabel("기준 금액", { exact: true }).fill("15000");
   await rodDialog.getByRole("button", { name: "선택 칸수에 적용", exact: true }).click();
-  assert.equal(await rodDialog.getByLabel("18칸 판매가", { exact: true }).inputValue(), "10000");
-  assert.equal(await rodDialog.getByLabel("22칸 판매가", { exact: true }).inputValue(), "15000");
-  assert.equal(await rodDialog.getByLabel("30칸 판매가", { exact: true }).inputValue(), "20000", "Irregular lengths must use selected-length order instead of numeric distance");
+  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("used");
+  await rodDialog.getByRole("button", { name: "선택 칸수에 적용", exact: true }).click();
+  assert.equal(await rodDialog.getByLabel("18칸 중고 판매가", { exact: true }).inputValue(), "10000");
+  assert.equal(await rodDialog.getByLabel("22칸 중고 판매가", { exact: true }).inputValue(), "15000");
+  assert.equal(await rodDialog.getByLabel("30칸 중고 판매가", { exact: true }).inputValue(), "20000", "Irregular lengths must use selected-length order instead of numeric distance");
   await rodDialog.getByRole("button", { name: "30칸 삭제", exact: true }).click();
   await rodDialog.getByLabel("개별 칸수", { exact: true }).fill("20");
   await rodDialog.getByRole("button", { name: "칸수 추가", exact: true }).click();
@@ -147,7 +160,7 @@ export async function catalogBrowserFlow(page: Page): Promise<void> {
   await rodDialog.getByRole("button", { name: "칸수·가격 초기화", exact: true }).click();
   let resetConfirmation = rodDialog.getByRole("group", { name: "칸수·가격 초기화 확인", exact: true });
   await resetConfirmation.getByRole("button", { name: "초기화 취소", exact: true }).click();
-  assert.equal(await rodDialog.getByLabel("22칸 판매가", { exact: true }).inputValue(), "20000", "Canceling reset must preserve every price");
+  assert.equal(await rodDialog.getByLabel("22칸 중고 판매가", { exact: true }).inputValue(), "20000", "Canceling reset must preserve every price");
   assert.equal(await rodDialog.getByLabel("개별 칸수", { exact: true }).inputValue(), "31");
   await rodDialog.getByRole("button", { name: "칸수·가격 초기화", exact: true }).click();
   resetConfirmation = rodDialog.getByRole("group", { name: "칸수·가격 초기화 확인", exact: true });
@@ -160,13 +173,16 @@ export async function catalogBrowserFlow(page: Page): Promise<void> {
   assert.equal(await rodDialog.getByLabel("브랜드", { exact: true }).inputValue(), selectedBrandId);
   for (const label of ["최소 칸수", "최대 칸수", "개별 칸수", "기준 금액", "칸수별 가격 차이"]) assert.equal(await rodDialog.getByLabel(label, { exact: true }).inputValue(), "", `Reset must clear ${label}`);
   assert.equal(await rodDialog.getByLabel("기준 칸수", { exact: true }).inputValue(), "");
-  assert.equal(await rodDialog.getByLabel("18칸 매입가", { exact: true }).count(), 0);
+  assert.equal(await rodDialog.getByLabel("18칸 신품가", { exact: true }).count(), 0);
   await rodDialog.getByLabel("최소 칸수", { exact: true }).fill("18");
   await rodDialog.getByLabel("최대 칸수", { exact: true }).fill("22");
   await rodDialog.getByRole("button", { name: "범위 적용", exact: true }).click();
   await rodDialog.getByLabel("기준 칸수", { exact: true }).selectOption("20");
   await rodDialog.getByLabel("기준 금액", { exact: true }).fill("15000");
   await rodDialog.getByLabel("칸수별 가격 차이", { exact: true }).fill("5000");
+  assert.equal(await rodDialog.getByLabel("적용 대상", { exact: true }).inputValue(), "used", "Reset must return the bulk target to used prices");
+  await rodDialog.getByRole("button", { name: "선택 칸수에 적용", exact: true }).click();
+  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("new");
   await rodDialog.getByRole("button", { name: "선택 칸수에 적용", exact: true }).click();
   for (const viewport of [{ width: 1280, height: 720 }, { width: 1366, height: 768 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
@@ -177,37 +193,46 @@ export async function catalogBrowserFlow(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await page.screenshot({ path: "outputs/next-migration/rod-stepped-pricing-laptop.png", fullPage: false });
-  await rodDialog.getByLabel("20칸 판매가", { exact: true }).fill("22000");
+  await rodDialog.getByLabel("20칸 중고 판매가", { exact: true }).fill("22000");
   await rodDialog.getByRole("button", { name: "가격표 저장", exact: true }).click();
   await rodDialog.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: `${rodName} 수정`, exact: true }).waitFor();
 
   await page.getByRole("button", { name: `${rodName} 수정`, exact: true }).click();
   rodDialog = page.getByRole("dialog", { name: "낚시대 수정", exact: true });
-  assert.equal(await rodDialog.getByLabel("18칸 매입가", { exact: true }).inputValue(), "10000");
-  assert.equal(await rodDialog.getByLabel("20칸 매입가", { exact: true }).inputValue(), "15000");
-  assert.equal(await rodDialog.getByLabel("22칸 판매가", { exact: true }).inputValue(), "20000");
-  assert.equal(await rodDialog.getByLabel("20칸 판매가", { exact: true }).inputValue(), "22000");
+  assert.equal(await rodDialog.getByLabel("18칸 신품가", { exact: true }).inputValue(), "10000");
+  assert.equal(await rodDialog.getByLabel("20칸 신품가", { exact: true }).inputValue(), "15000");
+  assert.equal(await rodDialog.getByLabel("22칸 중고 판매가", { exact: true }).inputValue(), "20000");
+  assert.equal(await rodDialog.getByLabel("20칸 중고 판매가", { exact: true }).inputValue(), "22000");
   await rodDialog.getByRole("button", { name: "칸수·가격 초기화", exact: true }).click();
   await rodDialog.getByRole("button", { name: "모두 초기화", exact: true }).click();
-  assert.equal(await rodDialog.getByLabel("20칸 판매가", { exact: true }).count(), 0);
+  assert.equal(await rodDialog.getByLabel("20칸 중고 판매가", { exact: true }).count(), 0);
   await rodDialog.getByRole("button", { name: "취소", exact: true }).click();
   await rodDialog.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: `${rodName} 수정`, exact: true }).click();
   rodDialog = page.getByRole("dialog", { name: "낚시대 수정", exact: true });
-  assert.equal(await rodDialog.getByLabel("20칸 판매가", { exact: true }).inputValue(), "22000", "Reset is local until Save; canceling the editor must retain the stored table");
+  assert.equal(await rodDialog.getByLabel("20칸 중고 판매가", { exact: true }).inputValue(), "22000", "Reset is local until Save; canceling the editor must retain the stored table");
   await rodDialog.getByText("가격 일괄 입력", { exact: true }).click();
-  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("purchase");
+  await rodDialog.getByLabel("적용 대상", { exact: true }).selectOption("new");
   await rodDialog.getByLabel("기준 칸수", { exact: true }).selectOption("22");
   await rodDialog.getByLabel("기준 금액", { exact: true }).fill("20000");
   await rodDialog.getByLabel("칸수별 가격 차이", { exact: true }).fill("5000");
   await rodDialog.getByRole("button", { name: "선택 칸수에 적용", exact: true }).click();
-  assert.equal(await rodDialog.getByLabel("18칸 매입가", { exact: true }).inputValue(), "10000");
-  assert.equal(await rodDialog.getByLabel("20칸 매입가", { exact: true }).inputValue(), "15000");
-  assert.equal(await rodDialog.getByLabel("22칸 매입가", { exact: true }).inputValue(), "20000");
-  assert.equal(await rodDialog.getByLabel("20칸 판매가", { exact: true }).inputValue(), "22000", "Purchase-only generation in the edit dialog must preserve sale overrides");
-  await rodDialog.getByLabel("20칸 판매가", { exact: true }).fill("24500");
+  assert.equal(await rodDialog.getByLabel("18칸 신품가", { exact: true }).inputValue(), "10000");
+  assert.equal(await rodDialog.getByLabel("20칸 신품가", { exact: true }).inputValue(), "15000");
+  assert.equal(await rodDialog.getByLabel("22칸 신품가", { exact: true }).inputValue(), "20000");
+  assert.equal(await rodDialog.getByLabel("20칸 중고 판매가", { exact: true }).inputValue(), "22000", "New-only generation in the edit dialog must preserve used overrides");
+  await rodDialog.getByLabel("20칸 중고 판매가", { exact: true }).fill("24500");
+  await rodDialog.getByLabel("18칸 신품가", { exact: true }).fill("");
   await rodDialog.getByRole("button", { name: "가격표 저장", exact: true }).click();
+  await rodDialog.waitFor({ state: "hidden" });
+  const savedRow = page.getByRole("row").filter({ has: page.getByRole("button", { name: `${rodName} 수정`, exact: true }) });
+  assert.equal(await savedRow.locator('[data-label="신품가"]').innerText(), "15,000원 ~ 20,000원", "A blank new price is saved as not entered");
+  assert.equal(await savedRow.locator('[data-label="중고 판매가"]').innerText(), "10,000원 ~ 24,500원");
+  await page.getByRole("button", { name: `${rodName} 수정`, exact: true }).click();
+  rodDialog = page.getByRole("dialog", { name: "낚시대 수정", exact: true });
+  assert.equal(await rodDialog.getByLabel("18칸 신품가", { exact: true }).inputValue(), "");
+  await rodDialog.getByRole("button", { name: "취소", exact: true }).click();
   await rodDialog.waitFor({ state: "hidden" });
   await page.getByLabel("낚시대 검색", { exact: true }).fill(rodName);
   await page.getByRole("button", { name: `${rodName} 수정`, exact: true }).waitFor();
@@ -305,4 +330,97 @@ export async function catalogBrowserFlow(page: Page): Promise<void> {
   await page.getByText("검색 결과가 없습니다", { exact: true }).waitFor();
   await navigate("새 견적 만들기");
   if (originalViewport) await page.setViewportSize(originalViewport);
+}
+
+const moneyRange = (values: number[]) => { const minimum = Math.min(...values), maximum = Math.max(...values); return minimum === maximum ? formatMoney(minimum) : `${formatMoney(minimum)} ~ ${formatMoney(maximum)}`; };
+
+/** The demo catalogue a freshly loaded page starts from. */
+function initialDemoCatalog(): Promise<{ brands: Brand[]; rods: FishingRod[] }> {
+  const repository = new DemoRepository();
+  return new Promise(resolve => {
+    let brands: Brand[] = [];
+    const stopBrands = repository.watchBrands(value => { brands = value; });
+    const stopRods = repository.watchRods(rods => queueMicrotask(() => { stopBrands(); stopRods(); resolve({ brands, rods }); }));
+  });
+}
+
+/** Expectations come from the planner run on the shipped list, not from particular entries. */
+async function reviewedRodImportFlow(page: Page, navigate: (name: string) => Promise<void>, noHorizontalOverflow: (label: string) => Promise<void>) {
+  const { brands, rods } = await initialDemoCatalog();
+  const entries = validateReviewedRods(JSON.parse(await readFile(new URL("../src/lib/data/reviewed-rods.json", import.meta.url), "utf8")));
+  const plan = planRodImport(brands, rods, entries);
+  const pending = plan.entries.filter(entry => entry.action !== "unchanged");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await navigate("낚시대 관리");
+  await page.getByRole("button", { name: "검토 낚시대 등록", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "검토 낚시대 등록", exact: true });
+  await dialog.waitFor();
+  if (!pending.length) {
+    await dialog.getByText(/등록할 낚시대가 없습니다/).waitFor();
+    await dialog.getByRole("button", { name: "취소", exact: true }).click();
+    return;
+  }
+  const rows = dialog.getByTestId("rod-import-row");
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), pending.length, "Every entry to create or fill must be listed");
+  const summary = await dialog.innerText();
+  for (const text of [`새 낚시대 ${plan.created}종`, `빈칸 보완 ${plan.updated}종`, `이미 반영 ${plan.unchanged}종`, `새 브랜드 ${plan.newBrands.length}개`]) assert.ok(summary.includes(text), `Summary must show ${text}`);
+  assert.ok(summary.includes("0원으로 입력된 가격은 빈칸으로 봅니다"), "The hint must say a 0 price counts as blank");
+  await dialog.getByLabel("처리 구분", { exact: true }).selectOption("create");
+  assert.equal(await rows.count(), plan.created);
+  await dialog.getByLabel("처리 구분", { exact: true }).selectOption("all");
+  const register = dialog.getByRole("button", { name: `선택한 ${pending.length}종 등록`, exact: true });
+  assert.ok(await register.isEnabled());
+  const selectAll = dialog.getByRole("checkbox", { name: "보이는 항목 모두 선택", exact: true });
+  await selectAll.uncheck();
+  assert.ok(await dialog.getByRole("button", { name: "선택한 0종 등록", exact: true }).isDisabled(), "Nothing selected must disable registration");
+  await selectAll.check();
+  const first = pending[0];
+  const expand = rows.first().getByRole("button", { name: first.entry.name, exact: true });
+  await expand.click();
+  assert.equal(await expand.getAttribute("aria-expanded"), "true");
+  await dialog.locator("table table").first().waitFor();
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 1366, height: 768 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await noHorizontalOverflow(`reviewed rod dialog ${viewport.width}`);
+    const bounds = await register.boundingBox();
+    assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= viewport.height && bounds.x >= 0 && bounds.x + bounds.width <= viewport.width, `Registration must stay reachable at ${viewport.width}px`);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await page.screenshot({ path: `outputs/next-migration/rod-import-${viewport.width}.png`, fullPage: false });
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await register.click();
+  await dialog.waitFor({ state: "hidden" });
+
+  const created = pending.find(entry => entry.action === "create" && Object.keys(entry.addedNewPrices).length);
+  if (created) {
+    await page.getByLabel("낚시대 검색", { exact: true }).fill(created.entry.name);
+    const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: `${created.entry.name} 수정`, exact: true }) });
+    await row.first().waitFor();
+    assert.equal(await row.first().locator('[data-label="신품가"]').innerText(), moneyRange(Object.values(created.addedNewPrices)), "A registered rod shows its new prices");
+  }
+  // Every positive price the demo catalogue had before registration must survive it.
+  const touched = rods.find(rod => pending.some(entry => entry.rodId === rod.id)) ?? rods[0];
+  await page.getByLabel("낚시대 검색", { exact: true }).fill(touched.name);
+  await page.getByRole("button", { name: `${touched.name} 수정`, exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "낚시대 수정", exact: true });
+  for (const [length, price] of Object.entries(touched.usedLengthPrices)) if (price > 0) assert.equal(await editor.getByLabel(`${length}칸 중고 판매가`, { exact: true }).inputValue(), String(price), `${touched.name} ${length}칸 used price must not change`);
+  for (const [length, price] of Object.entries(touched.newLengthPrices)) if (price > 0) assert.equal(await editor.getByLabel(`${length}칸 신품가`, { exact: true }).inputValue(), String(price));
+  const filled = pending.find(entry => entry.rodId === touched.id);
+  for (const [length, price] of Object.entries(filled?.addedNewPrices ?? {})) assert.equal(await editor.getByLabel(`${length}칸 신품가`, { exact: true }).inputValue(), String(price), "Blank new prices must be filled");
+  await editor.getByRole("button", { name: "취소", exact: true }).click();
+  await editor.waitFor({ state: "hidden" });
+  await page.getByLabel("낚시대 검색", { exact: true }).fill("");
+
+  if (created) {
+    await navigate("새 견적 만들기");
+    await page.getByRole("button", { name: "낚시대 추가", exact: true }).click();
+    const picker = page.getByRole("dialog", { name: "낚시대 담기", exact: true });
+    await picker.getByLabel("낚시대 선택", { exact: true }).selectOption({ label: `[${created.brandName}] ${created.entry.name}` });
+    const text = await picker.innerText();
+    for (const price of Object.values(created.addedNewPrices)) assert.ok(text.includes(`신품가 ${formatMoney(price)}`), "The picker shows new prices as reference");
+    if (created.lengths.some(length => !(created.usedLengthPrices[length] > 0))) assert.ok(text.includes("중고 판매가 미입력"), "Lengths without a used price say so");
+    await picker.getByRole("button", { name: "닫기", exact: true }).click();
+    await picker.waitFor({ state: "hidden" });
+  }
 }

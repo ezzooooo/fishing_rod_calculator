@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, ChevronRight, ClipboardCopy, Copy, FileText, History, ImageDown, Plus, Printer, RotateCcw, Search, ShoppingBag, Trash2, Pencil, X } from "lucide-react";
 import { useApp } from "@/lib/app-context";
 import { useQuoteDraft } from "@/lib/quote-draft-context";
-import { adjustedUnitPrice, availableLengths, buildQuoteText, componentLabel, groupQuoteItems, isEquipmentItem, listingGroup, modeLabel, priceForLength, quoteItemName, quoteItemSpecification, quoteItemUnit, quoteItemsFromDraft, quoteQuantityLabel, quoteSummary, quoteTotals, removeDraftRod, upsertDraftRod, validateQuote, type CalculationMode, type EquipmentQuoteItem, type FishingRod, type QuoteDraft, type QuoteDraftRod, type QuoteItem, type QuoteRecord, type RodQuoteItem } from "@/lib/domain";
+import { adjustedUnitPrice, availableLengths, buildQuoteText, componentLabel, groupQuoteItems, isEquipmentItem, listingGroup, modeLabel, newPriceForLength, priceForLength, quoteItemName, quoteItemSpecification, quoteItemUnit, quoteItemsFromDraft, quoteQuantityLabel, quoteSummary, quoteTotals, removeDraftRod, upsertDraftRod, validateQuote, type CalculationMode, type EquipmentQuoteItem, type FishingRod, type QuoteDraft, type QuoteDraftRod, type QuoteItem, type QuoteRecord, type RodQuoteItem } from "@/lib/domain";
 import { formatAppliedRate, formatDateKey, formatDateTime, formatLengthRange, formatMoney } from "@/lib/format";
 import { brandKey, brandSearchText, resolveBrandId } from "@/lib/brands";
 import type { Brand } from "@/lib/domain";
@@ -134,14 +134,14 @@ export function QuoteBuilder() {
   </>;
 }
 
-type RodQuantityRow = { key: string; length: number; label: string; quantity: string; rate: number; unitPrice: number; finalUnitPrice: number; detail?: string };
+type RodQuantityRow = { key: string; length: number; label: string; quantity: string; rate: number; unitPrice: number; finalUnitPrice: number; detail?: string; newPrice?: number | null; missingUsedPrice?: boolean };
 function RodQuantityFields({ name, description, rows, formId, selectionKey, onQuantity, onRate, onBulkRate }: { name: string; description: string; rows: RodQuantityRow[]; formId: string; selectionKey: string; onQuantity: (key: string, quantity: string) => void; onRate: (key: string, rate: number) => void; onBulkRate: (rate: number) => void }) {
   return <>
     <div className={styles.pickerHeading}><div><h3>{name}</h3><p>{description}</p></div><Field label="적용율 일괄"><select className="control" key={selectionKey} aria-label="적용율 일괄" defaultValue="" onChange={event => { const rate = Number(event.target.value); if (Number.isFinite(rate)) onBulkRate(rate); }}><option value="" disabled>일괄 선택</option>{rateOptions.map(rate => <option key={rate} value={rate}>{rateLabel(rate)}</option>)}</select></Field></div>
     <div className={styles.pickerRows}>{rows.map((row, index) => {
       const options = [...new Set([...rateOptions, row.rate])].sort((a, b) => a - b);
       return <div className={styles.pickerRow} key={row.key}>
-        <div className={styles.pickerLength}><strong>{row.label}</strong><span>기준 {formatMoney(row.unitPrice)}</span>{row.detail && <span>{row.detail}</span>}</div>
+        <div className={styles.pickerLength}><strong>{row.label}</strong><span>기준 {formatMoney(row.unitPrice)}</span>{row.missingUsedPrice && <span className={styles.pickerMissing}>중고 판매가 미입력</span>}{row.newPrice != null && <span className={styles.pickerReference}>신품가 {formatMoney(row.newPrice)}</span>}{row.detail && <span>{row.detail}</span>}</div>
         <Field label="수량"><Input aria-label={`${row.label} 수량`} data-testid={`quantity-${row.key}`} data-rod-quantity type="number" min={0} step={1} required value={row.quantity} onChange={event => onQuantity(row.key, event.target.value)} onKeyDown={event => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault();
@@ -181,7 +181,7 @@ function RodPicker({ mode, rods, brands, groups, initial, appendToQuote = false,
   const lengths = Object.keys(lines).map(Number).sort((a, b) => a - b);
   const selectedOptions = selected && !filtered.some(rod => rod.id === selectedId) ? [selected, ...filtered] : filtered;
   const totalQuantity = lengths.reduce((total, length) => total + Math.max(0, Number(lines[length].quantity) || 0), 0);
-  const totalPrice = selected ? lengths.reduce((total, length) => total + adjustedUnitPrice(priceForLength(selected, length, mode), mode === "purchase" ? lines[length].discountRate : lines[length].saleRate, mode) * Math.max(0, Number(lines[length].quantity) || 0), 0) : 0;
+  const totalPrice = selected ? lengths.reduce((total, length) => total + adjustedUnitPrice(priceForLength(selected, length), mode === "purchase" ? lines[length].discountRate : lines[length].saleRate, mode) * Math.max(0, Number(lines[length].quantity) || 0), 0) : 0;
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!selected) return;
@@ -203,7 +203,7 @@ function RodPicker({ mode, rods, brands, groups, initial, appendToQuote = false,
         name={selected.name}
         description={appendToQuote ? "입력한 수량을 기존 견적에 추가합니다. 기존 항목의 가격은 유지됩니다." : existing.has(selectedId) ? "이미 담은 낚시대입니다. 변경 반영을 누르면 기존 수량을 바꿉니다." : "종류를 바꿔도 다른 낚시대의 수량은 복사되지 않습니다."}
         formId="rod-picker" selectionKey={selectedId}
-        rows={lengths.map(length => { const line = lines[length]; const rate = mode === "purchase" ? line.discountRate : line.saleRate; const unitPrice = priceForLength(selected, length, mode); return { key: String(length), length, label: `${length}칸`, quantity: line.quantity, rate, unitPrice, finalUnitPrice: adjustedUnitPrice(unitPrice, rate, mode) }; })}
+        rows={lengths.map(length => { const line = lines[length]; const rate = mode === "purchase" ? line.discountRate : line.saleRate; const unitPrice = priceForLength(selected, length); return { key: String(length), length, label: `${length}칸`, quantity: line.quantity, rate, unitPrice, finalUnitPrice: adjustedUnitPrice(unitPrice, rate, mode), newPrice: newPriceForLength(selected, length), missingUsedPrice: unitPrice <= 0 }; })}
         onQuantity={(key, quantity) => { setLines(current => ({ ...current, [key]: { ...current[key], quantity } })); setError(""); }}
         onRate={(key, rate) => setLines(current => ({ ...current, [key]: { ...current[key], [mode === "purchase" ? "discountRate" : "saleRate"]: rate } }))}
         onBulkRate={rate => setLines(current => Object.fromEntries(Object.entries(current).map(([key, line]) => [key, { ...line, [mode === "purchase" ? "discountRate" : "saleRate"]: rate }])))}
