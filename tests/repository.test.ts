@@ -14,7 +14,9 @@ import {
 import { isDemoMode } from "../src/lib/firebase";
 import { calculateEquipmentQuoteItem, createEquipmentPreset, equipmentOptionSnapshots, type EquipmentCategory, type EquipmentProduct } from "../src/lib/equipment";
 import { planRodImport, validateReviewedRods } from "../src/lib/rod-import";
+import { planRodCorrections, validateReviewedRodPriceHistory } from "../src/lib/rod-price-correction";
 import {
+  correctReviewedRod,
   FirebaseRepository,
   fillImportedRod,
   QuoteConflictError,
@@ -347,6 +349,56 @@ describe("reviewed rod fill inside a transaction", () => {
     const { transaction, writes } = fakeTransaction(new Map([["rod-1", oldShape]]));
     assert.equal(await fillImportedRod(transaction, "rod-1", entry, "2026-12-07T00:00:00.000Z"), true);
     assert.deepEqual(writes[0][1].usedLengthPrices, { "28": 85000, "30": 90000, "34": 120000 }, "The whole used map is written, not only the added keys");
+  });
+});
+
+describe("reviewed rod price correction inside a transaction", () => {
+  type Written = Record<string, unknown>;
+  function fakeTransaction(documents: Map<string, Record<string, unknown>>) {
+    const writes: Array<[string, Written]> = [];
+    return {
+      writes,
+      transaction: {
+        async get(reference: string) {
+          const data = documents.get(reference);
+          return { id: reference, exists: () => data !== undefined, data: () => (data === undefined ? undefined : structuredClone(data)) };
+        },
+        update(reference: string, data: Written) { writes.push([reference, data]); },
+      },
+    };
+  }
+  const brands: Brand[] = [{ id: "brand-1", name: "송원" }];
+  const entry = validateReviewedRods([{ brand: "송원", name: "독야1", lengths: [28, 30, 32], newPrices: { "28": 58000, "30": 60000 } }])[0];
+  const history = validateReviewedRodPriceHistory([{ brand: "송원", name: "독야1", newPrices: { "28": [112000], "30": [70000], "32": [80000] } }])[0].newPrices;
+  const now = "2026-12-08T00:00:00.000Z";
+  const legacy = { "28": 40000, "30": 42000 };
+  const previewed = { name: "독야1", brandId: "brand-1", lengths: [28, 30, 32], usedLengthPrices: legacy, purchaseLengthPrices: legacy, lengthPrices: legacy, saleLengthPrices: { "28": 1 }, newLengthPrices: { "28": 112000, "30": 70000, "32": 80000 } };
+
+  it("re-checks the fresh document and keeps a price changed by hand after the preview", async () => {
+    const plan = planRodCorrections(brands, [normalizeFishingRod(previewed, "rod-1")], [entry], [{ brand: "송원", name: "독야1", newPrices: history }]);
+    assert.equal(plan.cells, 3, "The preview proposed all three cells");
+    // The owner types 30칸 = 65,000원 before the write.
+    const { transaction, writes } = fakeTransaction(new Map([["rod-1", { ...previewed, newLengthPrices: { "28": 112000, "30": 65000, "32": 80000 } }]]));
+    assert.equal(await correctReviewedRod(transaction, "rod-1", entry, history, now), 2);
+    assert.deepEqual(writes, [["rod-1", { newLengthPrices: { "28": 58000, "30": 65000 }, updatedAt: now }]], "Only the 신품가 map and the time are written; used and legacy maps stay");
+  });
+
+  it("writes nothing for a deleted or renamed rod, or when nothing is left to correct", async () => {
+    const { transaction, writes } = fakeTransaction(new Map<string, Record<string, unknown>>([
+      ["rod-done", { ...previewed, newLengthPrices: { "28": 58000, "30": 60000 } }],
+      ["rod-renamed", { ...previewed, name: "독야2" }],
+    ]));
+    assert.equal(await correctReviewedRod(transaction, "rod-done", entry, history, now), 0);
+    assert.equal(await correctReviewedRod(transaction, "rod-renamed", entry, history, now), 0);
+    assert.equal(await correctReviewedRod(transaction, "rod-gone", entry, history, now), 0);
+    assert.equal(writes.length, 0);
+  });
+
+  it("keeps the lineup of an old document whose length came only from the cleared 신품가", async () => {
+    const oldShape = { name: "독야1", brandId: "brand-1", purchaseLengthPrices: { "28": 40000 }, newLengthPrices: { "28": 58000, "32": 80000 } };
+    const { transaction, writes } = fakeTransaction(new Map([["rod-1", oldShape]]));
+    assert.equal(await correctReviewedRod(transaction, "rod-1", entry, history, now), 1);
+    assert.deepEqual(writes[0][1], { newLengthPrices: { "28": 58000 }, lengths: [28, 32], updatedAt: now });
   });
 });
 

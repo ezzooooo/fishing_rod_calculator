@@ -145,25 +145,53 @@ export function planRodFill(rod: FishingRod, entry: ReviewedRod): RodFill {
     lengths: sortedLengths([...lineup, ...entry.lengths]), usedLengthPrices: { ...kept, ...rod.usedLengthPrices, ...addedUsedPrices }, newLengthPrices: { ...rod.newLengthPrices, ...addedNewPrices } };
 }
 
+/** Normalized names a reviewed entry matches: its name and its other spellings (matchNames). */
+export function reviewedRodNames(entry: ReviewedRod): Set<string> {
+  return new Set([entry.name, ...(entry.matchNames ?? [])].map(brandKey));
+}
+
+export interface ReviewedRodMatch {
+  key: string;
+  entry: ReviewedRod;
+  /** Registered brand, or undefined when `newBrand` would have to be created. */
+  brand: Brand | undefined;
+  newBrand: string | null;
+  /** Stored rod the entry refers to, or undefined when it does not exist yet. */
+  rod: FishingRod | undefined;
+}
+
 /**
- * Additive only: adds missing rods and fills blanks. A stored positive price is never changed;
- * a stored 0 was a placeholder and counts as blank. `rods` must carry resolved brand IDs.
+ * Identity of reviewed entries in the stored catalogue, shared by the import and the price correction:
+ * brand by name or alias among active brands, rod by name or matchNames within that brand (chooseRod).
+ * Throws when two entries point to the same rod. `rods` must carry resolved brand IDs.
  */
-export function planRodImport(brands: readonly Brand[], rods: readonly FishingRod[], entries: readonly ReviewedRod[]): RodImportPlan {
+export function matchReviewedRods(brands: readonly Brand[], rods: readonly FishingRod[], entries: readonly ReviewedRod[]): { matches: ReviewedRodMatch[]; newBrands: string[] } {
   const active = activeBrands(brands);
   const newBrands = new Map<string, string>();
   const claimed = new Map<string, string>();
-  const planned = entries.map((entry): RodImportPlanEntry => {
+  const matches = entries.map((entry): ReviewedRodMatch => {
     const brand = resolveBrand(active, entry.brand);
     const key = reviewedRodKey(entry.brand, entry.name);
     let newBrand: string | null = null;
     if (!brand) { const brandId = brandKey(entry.brand); if (!newBrands.has(brandId)) newBrands.set(brandId, entry.brand.trim()); newBrand = newBrands.get(brandId)!; }
-    const names = new Set([entry.name, ...(entry.matchNames ?? [])].map(brandKey));
+    const names = reviewedRodNames(entry);
     const rod = brand ? chooseRod(rods.filter(value => value.brandId === brand.id && names.has(brandKey(value.name)))) : undefined;
     const target = rod ? `rod:${rod.id}` : `new:${brand?.id ?? `+${brandKey(entry.brand)}`}:${brandKey(entry.name)}`;
     const other = claimed.get(target);
     if (other) throw new Error(`검토 목록의 ‘${other}’와 ‘${entry.brand} ${entry.name}’가 같은 낚시대를 가리킵니다. 하나로 합쳐주세요.`);
     claimed.set(target, `${entry.brand} ${entry.name}`);
+    return { key, entry, brand, newBrand, rod };
+  });
+  return { matches, newBrands: [...newBrands.values()] };
+}
+
+/**
+ * Additive only: adds missing rods and fills blanks. A stored positive price is never changed;
+ * a stored 0 was a placeholder and counts as blank. `rods` must carry resolved brand IDs.
+ */
+export function planRodImport(brands: readonly Brand[], rods: readonly FishingRod[], entries: readonly ReviewedRod[]): RodImportPlan {
+  const { matches, newBrands } = matchReviewedRods(brands, rods, entries);
+  const planned = matches.map(({ key, entry, brand, newBrand, rod }): RodImportPlanEntry => {
     const base = { key, entry, brandId: brand?.id ?? null, brandName: brand?.name ?? newBrand ?? entry.brand, newBrand };
     if (!rod) {
       return { ...base, action: 'create', rodId: null, addedLengths: [...entry.lengths], addedNewPrices: { ...entry.newPrices }, addedUsedPrices: { ...entry.usedPrices },
@@ -172,5 +200,5 @@ export function planRodImport(brands: readonly Brand[], rods: readonly FishingRo
     return { ...base, rodId: rod.id, ...planRodFill(rod, entry) };
   });
   return { entries: planned, created: planned.filter(entry => entry.action === 'create').length, updated: planned.filter(entry => entry.action === 'update').length,
-    unchanged: planned.filter(entry => entry.action === 'unchanged').length, newBrands: [...newBrands.values()] };
+    unchanged: planned.filter(entry => entry.action === 'unchanged').length, newBrands };
 }

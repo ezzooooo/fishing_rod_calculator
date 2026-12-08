@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Building2, ChevronDown, ChevronRight, Download, FileJson, Layers3, Pencil, Plus, RotateCcw, Search, Trash2, Upload } from "lucide-react";
+import { ArrowRight, Building2, ChevronDown, ChevronRight, Download, FileJson, Layers3, Pencil, Plus, RefreshCw, RotateCcw, Search, Trash2, Upload } from "lucide-react";
 import { useApp } from "@/lib/app-context";
 import { useEquipmentCatalog } from "@/lib/equipment-context";
 import { availableLengths, normalizeBrand, normalizeFishingRod, type Brand, type FishingRod, type PriceMap } from "@/lib/domain";
 import { planRodImport, validateReviewedRods, type ReviewedRod, type RodImportPlan, type RodImportPlanEntry } from "@/lib/rod-import";
+import { planRodCorrections, type RodCorrectionPlan } from "@/lib/rod-price-correction";
+import { loadReviewedRodCorrectionSources, type ReviewedRodCorrectionSources } from "@/lib/reviewed-rod-sources";
 import { brandKey, brandSearchText, matchesBrand, planBrandImport } from "@/lib/brands";
 import { brandReviewPending, confirmedBrandRecommendations, userConfirmedBrandRecommendations, userConfirmedBrandReviewItems } from "@/lib/brand-recommendations";
 import { formatDateTime, formatMoney } from "@/lib/format";
@@ -303,10 +305,89 @@ function RodImportDialog({ onClose }: { onClose: () => void }) {
   </Modal>;
 }
 
+type CorrectionFilter = "all" | "change" | "clear";
+function signedMoney(value: number): string { return value > 0 ? `+${formatMoney(value)}` : value < 0 ? `−${formatMoney(-value)}` : formatMoney(0); }
+
+function RodCorrectionDialog({ sources, onClose }: { sources: ReviewedRodCorrectionSources; onClose: () => void }) {
+  const { brands, rods, repository, notify, catalogLoading, catalogError } = useApp();
+  const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
+  const [filter, setFilter] = useState<CorrectionFilter>("all");
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const planned = useMemo((): { plan: RodCorrectionPlan | null; error: string } => {
+    try { return { plan: planRodCorrections(brands, rods, sources.entries, sources.history), error: "" }; }
+    catch (failure) { return { plan: null, error: failure instanceof Error ? failure.message : "검토 낚시대 목록을 확인해주세요." }; }
+  }, [brands, rods, sources]);
+  const plan = planned.plan;
+  const pending = plan?.entries ?? [];
+  const query = brandKey(search.trim());
+  const shown = (to: number | null) => filter === "all" || (filter === "clear") === (to === null);
+  const visible = pending.filter(entry => entry.corrections.some(cell => shown(cell.to)) && (!query || brandKey([entry.brandName, entry.entry.brand, entry.entry.name, entry.rodName, ...(entry.entry.matchNames ?? [])].join(" ")).includes(query)));
+  const selected = pending.filter(entry => !excluded.has(entry.key));
+  const selectedCells = selected.reduce((total, entry) => total + entry.corrections.length, 0);
+  const cleared = pending.reduce((total, entry) => total + entry.corrections.filter(cell => cell.to === null).length, 0);
+  const visibleSelected = visible.filter(entry => !excluded.has(entry.key)).length;
+  const available = !!repository && !catalogLoading && !catalogError && !busy;
+  const toggle = (key: string) => setExcluded(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; });
+  const toggleVisible = () => setExcluded(current => { const next = new Set(current); for (const entry of visible) { if (visibleSelected === visible.length) next.add(entry.key); else next.delete(entry.key); } return next; });
+  async function correct() {
+    if (!repository || busy || !selected.length) return;
+    setBusy(true); setError("");
+    try {
+      const result = await repository.correctRodPrices(selected.map(entry => entry.entry), sources.history);
+      onClose();
+      const skipped = selectedCells - result.cells;
+      notify(`낚시대 ${result.corrected}종의 신품가 ${result.cells}칸을 정정했습니다.${skipped > 0 ? ` 그 사이 바뀐 ${skipped}칸은 그대로 두었습니다.` : ""}`, "success");
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "신품가를 정정하지 못했습니다. 잠시 후 다시 시도해주세요."); }
+    finally { setBusy(false); }
+  }
+  return <Modal wide title="가격 정정" closeOnBackdrop={false} onClose={busy ? undefined : onClose} footer={<><Button variant="secondary" disabled={busy} onClick={onClose}>취소</Button><Button disabled={!available || !selectedCells} onClick={correct}>{busy ? "정정 중…" : `선택한 ${selectedCells}칸 정정`}</Button></>}>
+    {planned.error ? <p className={styles.error} role="alert">{planned.error}</p> : !plan ? null : <>
+      <div className={styles.brandImportSummary}><strong>정정할 신품가 {plan.cells}칸</strong><span>낚시대 {pending.length}종</span><span>새 가격 {plan.cells - cleared}칸</span><span>비움 {cleared}칸</span></div>
+      <p className={styles.brandImportHint}>판매처를 다시 확인해 바뀐 신품가입니다. 예전 검토 목록 값이 그대로 남은 칸만 고치며, 직접 수정한 가격과 중고 판매가는 바꾸지 않습니다.</p>
+      {pending.length ? <>
+        <div className={`${styles.filters} ${styles.importFilters}`}><select aria-label="정정 구분" value={filter} onChange={event => setFilter(event.target.value as CorrectionFilter)}><option value="all">전체 {plan.cells}</option><option value="change">새 가격 {plan.cells - cleared}</option><option value="clear">비움 {cleared}</option></select><div className={styles.search}><Search size={17} /><Input aria-label="정정 낚시대 검색" type="search" placeholder="낚시대 또는 브랜드명" value={search} onChange={event => setSearch(event.target.value)} /></div><span className={styles.muted}>선택 {selected.length}종 · {selectedCells}칸</span></div>
+        {visible.length ? <div className={`${styles.tableScroll} ${styles.importTableScroll}`}><table className={`${styles.table} ${styles.rodCorrectionTable}`}><thead><tr><th className={styles.correctionCheck}><label className={styles.importCheck}><input type="checkbox" aria-label="보이는 항목 모두 선택" checked={visibleSelected === visible.length} ref={element => { if (element) element.indeterminate = visibleSelected > 0 && visibleSelected < visible.length; }} onChange={toggleVisible} disabled={busy} /></label></th><th className={styles.correctionBrand}>브랜드</th><th>낚시대</th><th className={styles.correctionLength}>칸수</th><th className={styles.correctionChange}>기존 가격 → 새 가격</th><th className={styles.correctionDiff}>차액</th></tr></thead>{visible.map(entry => {
+          const cells = entry.corrections.filter(cell => shown(cell.to));
+          return <tbody key={entry.key} data-testid="rod-correction-group">{cells.map((cell, index) => <tr key={cell.length} data-testid="rod-correction-cell">
+            {index === 0 && <>
+              <td rowSpan={cells.length} className={styles.correctionCheck}><label className={styles.importCheck}><input type="checkbox" aria-label={`${entry.brandName} ${entry.rodName} 정정`} checked={!excluded.has(entry.key)} onChange={() => toggle(entry.key)} disabled={busy} /></label></td>
+              <td rowSpan={cells.length} className={styles.correctionBrand}><span className={styles.brandLabel}>{entry.brandName}</span></td>
+              <td rowSpan={cells.length}><span className={`${styles.brandLabel} ${styles.correctionBrandInline}`}>{entry.brandName}</span><strong className={styles.correctionRod}>{entry.rodName}</strong>{brandKey(entry.rodName) !== brandKey(entry.entry.name) && <small className={styles.brandAliases}>검토 목록 {entry.entry.name}</small>}{entry.entry.newPriceSource && <a className={styles.correctionSource} href={entry.entry.newPriceSource} target="_blank" rel="noreferrer">신품가 출처</a>}</td>
+            </>}
+            <td className={`${styles.importNumbers} ${styles.correctionLength}`}>{cell.length}칸</td>
+            <td className={styles.correctionChange}><span className={styles.correctionValues}><span className={styles.correctionFrom}>{formatMoney(cell.from)}</span><ArrowRight size={13} aria-hidden="true" /><span className={styles.srOnly}>에서</span><strong className={cell.to === null ? styles.correctionCleared : undefined}>{cell.to === null ? "비움" : formatMoney(cell.to)}</strong></span>{cell.to !== null && <small className={styles.correctionDiffInline}>{signedMoney(cell.to - cell.from)}</small>}</td>
+            <td className={`${styles.importNumbers} ${styles.correctionDiff}`}>{cell.to === null ? <span className={styles.muted}>—</span> : <span>{signedMoney(cell.to - cell.from)}</span>}</td>
+          </tr>)}</tbody>;
+        })}</table></div> : <div className={styles.notice}>검색 결과가 없습니다. 다른 이름으로 검색하거나 정정 구분을 바꿔보세요.</div>}
+      </> : <div className={styles.notice} role="status">정정할 신품가가 없습니다. 가격표의 신품가가 모두 최신 검토 목록과 같거나 직접 수정한 값입니다.</div>}
+    </>}
+    {error && <p className={styles.error} role="alert">{error}</p>}
+  </Modal>;
+}
+
 export function RodManagement() {
-  const { rods, brands, repository, notify, catalogLoading, catalogError } = useApp();
+  const { rods, brands, repository, notify, catalogLoading, catalogError, isDemo } = useApp();
   const [search, setSearch] = useState("");
   const [brandFilter, setBrandFilter] = useState("");
+  const [correcting, setCorrecting] = useState(false);
+  const [correctionSources, setCorrectionSources] = useState<ReviewedRodCorrectionSources | null>(null);
+  const [correctionLoadError, setCorrectionLoadError] = useState("");
+  useEffect(() => {
+    let active = true;
+    // Loaded on this page only, so the reviewed list and its history stay out of the main bundle.
+    loadReviewedRodCorrectionSources(isDemo).then(value => { if (active) setCorrectionSources(value); })
+      .catch(failure => { if (active) setCorrectionLoadError(failure instanceof Error ? failure.message : "검토 낚시대 목록을 불러오지 못했습니다."); });
+    return () => { active = false; };
+  }, [isDemo]);
+  const correction = useMemo((): { cells: number | null; error: string } => {
+    if (correctionLoadError) return { cells: null, error: correctionLoadError };
+    if (!correctionSources || catalogLoading || catalogError) return { cells: null, error: "" };
+    try { return { cells: planRodCorrections(brands, rods, correctionSources.entries, correctionSources.history).cells, error: "" }; }
+    catch (failure) { return { cells: null, error: failure instanceof Error ? failure.message : "검토 낚시대 목록을 확인해주세요." }; }
+  }, [brands, rods, correctionSources, correctionLoadError, catalogLoading, catalogError]);
+  const correctionTitle = correction.error || (correction.cells === null ? "정정할 신품가를 확인하는 중입니다." : correction.cells ? `검토 목록에서 바뀐 신품가 ${correction.cells}칸을 확인하고 정정합니다.` : "정정할 신품가가 없습니다.");
   const [editor, setEditor] = useState<FishingRod | "new" | null>(null);
   const [deleting, setDeleting] = useState<FishingRod | null>(null);
   const [busy, setBusy] = useState(false);
@@ -325,7 +406,7 @@ export function RodManagement() {
     finally { setBusy(false); }
   }
   return <>
-    <PageHeading title="낚시대 관리" description="낚시대 종류와 칸수별 신품가·중고 판매가를 관리합니다. 견적은 중고 판매가를 기준으로 계산합니다." action={<><Button variant="secondary" onClick={() => setImporting(true)} disabled={!repository || catalogLoading || !!catalogError}><Upload size={16} />검토 낚시대 등록</Button><Button onClick={() => setEditor("new")} disabled={!repository || !brands.length}><Plus size={17} />낚시대 추가</Button></>} />
+    <PageHeading title="낚시대 관리" description="낚시대 종류와 칸수별 신품가·중고 판매가를 관리합니다. 견적은 중고 판매가를 기준으로 계산합니다." action={<><Button variant="secondary" onClick={() => setImporting(true)} disabled={!repository || catalogLoading || !!catalogError}><Upload size={16} />검토 낚시대 등록</Button><Button variant="secondary" onClick={() => setCorrecting(true)} disabled={!repository || !correctionSources || !correction.cells} title={correctionTitle} data-testid="rod-correction-open"><RefreshCw size={16} />가격 정정{correction.cells !== null && <span className={styles.actionCount}>{correction.cells ? `${correction.cells}칸` : "없음"}</span>}</Button><Button onClick={() => setEditor("new")} disabled={!repository || !brands.length}><Plus size={17} />낚시대 추가</Button></>} />
     <CatalogStatus />
     {!brands.length && !catalogLoading && <div className={styles.notice}>낚시대를 추가하려면 먼저 브랜드를 등록해주세요.</div>}
     <section className={styles.panel}><div className={styles.toolbar}><div><strong>등록 낚시대</strong><span>{search || brandFilter ? `${filtered.length} / ${rods.length}` : rods.length}종</span></div><div className={styles.filters}><select aria-label="브랜드 필터" value={brandFilter} onChange={(event) => setBrandFilter(event.target.value)}><option value="">모든 브랜드</option>{brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}</select><div className={styles.search}><Search size={17} /><Input aria-label="낚시대 검색" type="search" placeholder="낚시대 또는 브랜드명" value={search} onChange={(event) => setSearch(event.target.value)} /></div></div></div>
@@ -340,6 +421,7 @@ export function RodManagement() {
     </section>
     {editor && <RodEditor rod={editor === "new" ? undefined : editor} onClose={() => setEditor(null)} />}
     {importing && <RodImportDialog onClose={() => setImporting(false)} />}
+    {correcting && correctionSources && <RodCorrectionDialog sources={correctionSources} onClose={() => setCorrecting(false)} />}
     {deleting && <ConfirmDelete title="낚시대 삭제" description={`‘${deleting.name}’ 낚시대를 삭제할까요? 저장된 견적의 이름과 당시 가격은 유지됩니다.`} busy={busy} onClose={() => setDeleting(null)} onConfirm={remove} />}
   </>;
 }

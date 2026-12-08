@@ -170,3 +170,37 @@
   .importDetailRow > td { padding:4px 12px 12px!important; }
 }
 @media(prefers-reduced-motion:reduce) { .importExpand > svg { transition:none; } }
+.actionCount { padding:1px 7px; border-radius:999px; background:#e9f3ec; color:#235d44; font-size:11px; font-weight:650; font-variant-numeric:tabular-nums; }
+button:disabled .actionCount { background:#eef1ec; color:#687872; }
+.rodCorrectionTable { min-width:600px; table-layout:fixed; }
+.rodCorrectionTable thead { position:sticky; top:0; z-index:1; }
+.rodCorrectionTable th.correctionCheck { width:42px; }.rodCorrectionTable th.correctionBrand { width:110px; }.rodCorrectionTable th.correctionLength { width:68px; }.rodCorrectionTable th.correctionChange { width:220px; }.rodCorrectionTable th.correctionDiff { width:104px; }
+.rodCorrectionTable .correctionLength,.rodCorrectionTable .correctionChange,.rodCorrectionTable .correctionDiff { text-align:right; }
+.rodCorrectionTable > tbody > tr > td { height:40px; line-height:1.5; overflow-wrap:anywhere; vertical-align:middle; }
+.rodCorrectionTable > tbody > tr > td[rowspan] { vertical-align:top; padding-top:10px; }
+.rodCorrectionTable > tbody > tr > td.correctionCheck { padding-top:2px; }
+.rodCorrectionTable .correctionCheck { padding-left:14px; padding-right:4px; }
+.rodCorrectionTable input[type="checkbox"] { width:16px; height:16px; margin:0; accent-color:var(--accent,#137f6a); vertical-align:middle; }
+.rodCorrectionTable tbody tr:hover { background:none; }
+.rodCorrectionTable > tbody:hover { background:#f8fbf7; }
+.rodCorrectionTable > tbody:not(:last-child) > tr:last-child > td { border-bottom:1px solid #edf1eb; }
+.rodCorrectionTable > tbody:last-child > tr > td[rowspan] { border-bottom:0; }
+.correctionRod { display:block; font-size:12px; }
+.correctionSource { display:inline-block; margin-top:4px; color:var(--accent,#137f6a); font-size:11px; text-decoration:underline; text-underline-offset:3px; }
+td.correctionChange { font-variant-numeric:tabular-nums; }
+.correctionValues { display:inline-flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:2px 6px; white-space:nowrap; }
+.correctionValues > svg { color:#87958e; }
+.correctionFrom { color:#8a6a63; text-decoration:line-through; text-decoration-color:#c9a59c; }
+.correctionValues > strong { color:#235d44; }
+.correctionValues > strong.correctionCleared { color:#a34a3f; }
+.correctionBrandInline,.correctionDiffInline { display:none!important; }
+@media(max-width:767px) {
+  .rodCorrectionTable { min-width:0; }
+  .rodCorrectionTable .correctionBrand,.rodCorrectionTable .correctionDiff { display:none; }
+  .rodCorrectionTable th.correctionCheck { width:40px; }.rodCorrectionTable th.correctionLength { width:50px; }.rodCorrectionTable th.correctionChange { width:142px; white-space:normal; }
+  .rodCorrectionTable .correctionCheck { padding-left:8px!important; padding-right:0!important; }.rodCorrectionTable th.correctionLength,.rodCorrectionTable td.correctionLength { padding-left:4px!important; padding-right:6px!important; }
+  .correctionBrandInline { display:inline-block!important; max-width:100%; margin-bottom:4px; }
+  .correctionDiffInline { display:block!important; margin-top:2px; color:var(--muted,#687872); font-size:11px; }
+  .correctionValues { gap:0 5px; }
+  .rodCorrectionTable input[type="checkbox"] { width:20px; height:20px; }.correctionSource { min-height:28px; }
+}

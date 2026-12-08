@@ -1,10 +1,11 @@
 import { addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc, writeBatch, type DocumentData, type DocumentReference, type Firestore, type Transaction } from 'firebase/firestore';
 import { normalizeBrand, normalizeFishingRod, normalizeQuoteRecord, quoteTotals, rodStorageFields, validateQuote, type Brand, type FishingRod, type QuoteRecord } from './domain';
 import { cloneEquipmentItem, normalizeEquipmentCategory, normalizeEquipmentProduct, validateEquipmentCategory, validateEquipmentProduct, type EquipmentCategory, type EquipmentProduct } from './equipment';
-import { activeBrands, assertBrandAvailable, assertBrandDeletable, brandDocumentId, mergedBrandIdsFor, normalizeBrandAliases, planBrandImport, resolveBrandId, validateBrandInput, type BrandImportResult, type BrandInput } from './brands';
+import { activeBrands, assertBrandAvailable, assertBrandDeletable, brandDocumentId, brandKey, mergedBrandIdsFor, normalizeBrandAliases, planBrandImport, resolveBrandId, validateBrandInput, type BrandImportResult, type BrandInput } from './brands';
 import { planEquipmentCategoryImport, type EquipmentCategoryImportAliases, type EquipmentCategoryImportResult } from './equipment-category-import';
 import { buildPurchaseOutcome, emptyPurchaseOutcome, type PurchaseOutcomeInput } from './purchase-outcome';
-import { planRodFill, planRodImport, RodImportPartialError, validateReviewedRods, type ReviewedRod, type RodImportPlanEntry, type RodImportResult } from './rod-import';
+import { planRodFill, planRodImport, reviewedRodNames, RodImportPartialError, validateReviewedRods, type ReviewedRod, type RodImportPlanEntry, type RodImportResult } from './rod-import';
+import { planRodCorrections, planRodPriceCorrection, RodCorrectionPartialError, validateReviewedRodPriceHistory, type ReviewedRodHistoryPrices, type ReviewedRodPriceHistory, type RodCorrection, type RodCorrectionResult } from './rod-price-correction';
 
 export type QuoteInput = Pick<QuoteRecord, 'title' | 'note' | 'customerName' | 'mode' | 'items'>;
 type Receive<T> = (value: T) => void;
@@ -27,6 +28,8 @@ export interface AppRepository {
   deleteBrand(id: string): Promise<void>;
   saveRod(rod: FishingRod): Promise<void>;
   importRods(entries: readonly ReviewedRod[]): Promise<RodImportResult>;
+  /** Corrects stored 신품가 that an earlier reviewed list shipped (see `rod-price-correction.ts`). */
+  correctRodPrices(entries: readonly ReviewedRod[], history: readonly ReviewedRodPriceHistory[]): Promise<RodCorrectionResult>;
   deleteRod(id: string): Promise<void>;
   replaceBrands(brands: Brand[]): Promise<void>;
   replaceRods(rods: FishingRod[]): Promise<void>;
@@ -88,6 +91,36 @@ export async function fillImportedRod<Reference>(transaction: RodFillTransaction
   if (fill.action !== 'update') return false;
   transaction.update(reference, importedRodUpdate(fill, rod, now));
   return true;
+}
+/**
+ * Only the 신품가 map (written whole) and the time. Used prices and legacy maps are not written. `lengths`
+ * is written only when removing a cell would otherwise drop that length from an old document's lineup.
+ */
+export function correctedRodUpdate(raw: Record<string, unknown>, rod: FishingRod, correction: RodCorrection, now: string) {
+  const lineup = normalizeFishingRod({ ...raw, newLengthPrices: correction.newLengthPrices }, rod.id).lengths;
+  const kept = lineup.length === rod.lengths.length && lineup.every((length, index) => length === rod.lengths[index]);
+  return { newLengthPrices: { ...correction.newLengthPrices }, ...(kept ? {} : { lengths: [...rod.lengths] }), updatedAt: now };
+}
+/** The part of a Firestore transaction the per-rod price correction uses. */
+export interface RodCorrectionTransaction<Reference> {
+  get(reference: Reference): Promise<{ exists(): boolean; id: string; data(): Record<string, unknown> | undefined }>;
+  update(reference: Reference, data: ReturnType<typeof correctedRodUpdate>): unknown;
+}
+/**
+ * Read-modify-write of one rod inside a transaction: the correction rule is applied again to the fresh
+ * document, so a 신품가 changed by hand after the preview (no longer an earlier reviewed value) stays.
+ * Returns the number of corrected cells; a deleted or renamed rod, or one with nothing left, is untouched.
+ */
+export async function correctReviewedRod<Reference>(transaction: RodCorrectionTransaction<Reference>, reference: Reference, entry: ReviewedRod, history: ReviewedRodHistoryPrices, now: string): Promise<number> {
+  const snapshot = await transaction.get(reference);
+  const data = snapshot.exists() ? snapshot.data() : undefined;
+  if (!data) return 0;
+  const rod = normalizeFishingRod(data, snapshot.id);
+  if (!reviewedRodNames(entry).has(brandKey(rod.name))) return 0;
+  const correction = planRodPriceCorrection(rod, entry, history);
+  if (!correction.corrections.length) return 0;
+  transaction.update(reference, correctedRodUpdate(data, rod, correction, now));
+  return correction.corrections.length;
 }
 const ROD_FILL_GROUP = 10;
 function quoteData(input: QuoteInput) {
@@ -314,6 +347,35 @@ export class FirebaseRepository implements AppRepository {
       return { created: creates.length, updated, unchanged: plan.unchanged + updates.length - updated, brandsCreated };
     } catch (error) {
       throw wrote ? new RodImportPartialError(error) : error;
+    }
+  }
+  async correctRodPrices(entries: readonly ReviewedRod[], history: readonly ReviewedRodPriceHistory[]): Promise<RodCorrectionResult> {
+    this.authorize();
+    const values = validateReviewedRods(entries);
+    const earlier = validateReviewedRodPriceHistory(history);
+    if (!values.length) return { corrected: 0, cells: 0, unchanged: 0 };
+    let wrote = false;
+    try {
+      // Plan against the latest catalogue (same identity as the import), then re-check each rod in its transaction.
+      const [brandSnapshot, rodSnapshot] = await Promise.all([getDocs(collection(this.database, 'brands')), getDocs(collection(this.database, 'fishing_rods'))]);
+      this.authorize();
+      const brands = brandSnapshot.docs.map(value => normalizeBrand(value.data(), value.id));
+      const rods = rodSnapshot.docs.map(value => { const rod = normalizeFishingRod(value.data(), value.id); return { ...rod, brandId: resolveBrandId(brands, rod.brandId) }; });
+      const plan = planRodCorrections(brands, rods, values, earlier);
+      const now = new Date().toISOString();
+      let corrected = 0, cells = 0;
+      for (let offset = 0; offset < plan.entries.length; offset += ROD_FILL_GROUP) {
+        const results = await Promise.allSettled(plan.entries.slice(offset, offset + ROD_FILL_GROUP).map(entry => runTransaction(this.database, transaction => {
+          this.authorize();
+          return correctReviewedRod<DocumentReference<DocumentData>>(transaction, doc(this.database, 'fishing_rods', documentId(entry.rodId)), entry.entry, entry.history, now);
+        })));
+        for (const result of results) if (result.status === 'fulfilled' && result.value > 0) { corrected += 1; cells += result.value; wrote = true; }
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
+      }
+      return { corrected, cells, unchanged: values.length - corrected };
+    } catch (error) {
+      throw wrote ? new RodCorrectionPartialError(error) : error;
     }
   }
   async deleteRod(id: string) { this.authorize(); await deleteDoc(doc(this.database,'fishing_rods',documentId(id))); }

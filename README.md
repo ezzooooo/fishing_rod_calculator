@@ -44,6 +44,8 @@ npm run dev
 
 낚시대 관리의 **검토 낚시대 등록**은 `src/lib/data/reviewed-rods.json`의 조사 목록을 미리 보여 준 뒤 선택한 항목만 등록합니다. 없는 낚시대와 브랜드는 새로 만들고, 기존 낚시대는 비어 있거나 0원인 칸만 채웁니다. 이미 입력한 가격은 바꾸지 않고, 등록 직전에 최신 가격표로 다시 계산합니다.
 
+**가격 정정**은 판매처 재확인으로 바뀐 신품가를 고칩니다. 저장된 신품가가 예전 검토 목록 값(`src/lib/data/reviewed-rod-price-history.json`)과 같고 현재 목록 값과 다를 때만 현재 값으로 바꾸거나, 현재 목록에 그 칸의 신품가가 없으면 비웁니다. 직접 입력한 가격·중고 판매가·칸수는 바꾸지 않으며, 낚시대마다 최신 문서를 다시 읽어 같은 규칙을 확인한 뒤 저장합니다. 검토 목록을 바꾼 뒤에는 `npm run build:reviewed-history`로 기록 파일을 다시 만듭니다.
+
 견적은 `rod`/`equipment` 항목을 함께 저장합니다. 용품에는 제품·분류 연결과 별도로 당시 이름·규격·단위·구성 이름/수량/가격·협의 단가를 복제해 기록합니다. 제품이나 구성 설정이 바뀌어도 기존 견적을 현재 카탈로그로 다시 계산하지 않습니다. 종류 필드가 없는 과거 견적은 낚시대로 읽으므로 운영 문서의 일괄 변환이 필요하지 않습니다.
 
 ## 코드 구성
@@ -55,6 +57,7 @@ npm run dev
 - `src/lib/equipment-context.tsx`: 용품·분류 실시간 구독과 독립 오류 처리
 - `src/lib/repository.ts`: Firebase 실시간 구독·CRUD·견적 트랜잭션
 - `src/lib/rod-import.ts`: 검토 낚시대 목록 검증과 빈칸 보완 계획
+- `src/lib/rod-price-correction.ts`: 예전 검토 신품가 기록 검증과 가격 정정 계획
 - `src/lib/app-context.tsx`: 로그인·직원 권한·공용 카탈로그 상태
 - `src/lib/quote-draft-context.tsx`: 작성 중인 여러 낚시대 견적
 - `src/lib/format.ts`: 한국 숫자·서울 시간 표시

@@ -5,6 +5,8 @@ import { DemoRepository } from "../src/lib/demo-repository";
 import type { Brand, FishingRod } from "../src/lib/domain";
 import { formatMoney } from "../src/lib/format";
 import { planRodImport, validateReviewedRods } from "../src/lib/rod-import";
+import { planRodCorrections, validateReviewedRodPriceHistory } from "../src/lib/rod-price-correction";
+import { demoReviewedRodHistory, demoReviewedRods } from "../src/lib/demo-reviewed-rods";
 
 /** Exercises the real catalog UI against the explicitly enabled demo repository. */
 export async function catalogBrowserFlow(page: Page): Promise<void> {
@@ -46,6 +48,7 @@ export async function catalogBrowserFlow(page: Page): Promise<void> {
   }
 
   await reviewedRodImportFlow(page, navigate, noHorizontalOverflow);
+  await rodPriceCorrectionFlow(page, navigate, noHorizontalOverflow);
 
   await page.setViewportSize({ width: 1366, height: 768 });
   await navigate("브랜드 관리");
@@ -336,7 +339,9 @@ const moneyRange = (values: number[]) => { const minimum = Math.min(...values), 
 
 /** The demo catalogue a freshly loaded page starts from. */
 function initialDemoCatalog(): Promise<{ brands: Brand[]; rods: FishingRod[] }> {
-  const repository = new DemoRepository();
+  return demoCatalog(new DemoRepository());
+}
+function demoCatalog(repository: DemoRepository): Promise<{ brands: Brand[]; rods: FishingRod[] }> {
   return new Promise(resolve => {
     let brands: Brand[] = [];
     const stopBrands = repository.watchBrands(value => { brands = value; });
@@ -423,4 +428,130 @@ async function reviewedRodImportFlow(page: Page, navigate: (name: string) => Pro
     await picker.getByRole("button", { name: "닫기", exact: true }).click();
     await picker.waitFor({ state: "hidden" });
   }
+}
+
+/**
+ * 가격 정정 after the reviewed import registered every pending entry. Expectations come from the same
+ * import run in memory and the planner fed like the page (shipped list and history plus the demo entries).
+ */
+async function rodPriceCorrectionFlow(page: Page, navigate: (name: string) => Promise<void>, noHorizontalOverflow: (label: string) => Promise<void>) {
+  const shipped = JSON.parse(await readFile(new URL("../src/lib/data/reviewed-rods.json", import.meta.url), "utf8")) as unknown[];
+  const shippedHistory = JSON.parse(await readFile(new URL("../src/lib/data/reviewed-rod-price-history.json", import.meta.url), "utf8")) as unknown[];
+  const entries = validateReviewedRods([...shipped, ...demoReviewedRods]);
+  const history = validateReviewedRodPriceHistory([...shippedHistory, ...demoReviewedRodHistory]);
+  const simulated = new DemoRepository();
+  await simulated.importRods(validateReviewedRods(shipped));
+  const { brands, rods } = await demoCatalog(simulated);
+  const plan = planRodCorrections(brands, rods, entries, history);
+  const dokya = plan.entries.find(entry => entry.rodId === "rod-1");
+  const example = plan.entries.find(entry => entry.rodId === "rod-3");
+  assert.ok(dokya && example, "The demo rods must have corrections");
+  assert.deepEqual(dokya.corrections, [{ length: 28, from: 210000, to: 198000 }, { length: 36, from: 290000, to: null }]);
+  assert.deepEqual(example.corrections, [{ length: 30, from: 150000, to: 128000 }], "A 신품가 typed by hand (정정 예시대 32칸 99,000원) is not proposed");
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await navigate("낚시대 관리");
+  const open = page.getByTestId("rod-correction-open");
+  await page.waitForFunction(count => document.querySelector('[data-testid="rod-correction-open"]')?.textContent?.includes(`${count}칸`), plan.cells);
+  assert.match(await open.innerText(), new RegExp(`가격 정정\\s*${plan.cells}칸`));
+  assert.ok(await open.isEnabled());
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await noHorizontalOverflow(`rod management with correction button ${viewport.width}`);
+    const bounds = await open.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= viewport.width, `The correction button must be visible at ${viewport.width}px`);
+    await page.screenshot({ path: `outputs/next-migration/rod-correction-button-${viewport.width}.png`, fullPage: false });
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  // Keyboard: the button opens with Enter, Escape closes like the import dialog.
+  await open.focus();
+  await page.keyboard.press("Enter");
+  let dialog = page.getByRole("dialog", { name: "가격 정정", exact: true });
+  await dialog.waitFor();
+  assert.ok(await dialog.evaluate(element => element.contains(document.activeElement)), "Focus moves into the dialog");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await open.click();
+  dialog = page.getByRole("dialog", { name: "가격 정정", exact: true });
+  const groups = dialog.getByTestId("rod-correction-group");
+  await groups.first().waitFor();
+  assert.equal(await groups.count(), plan.entries.length, "Every rod with a correction is listed");
+  assert.equal(await dialog.getByTestId("rod-correction-cell").count(), plan.cells, "Every corrected cell is a row");
+  const text = await dialog.innerText();
+  assert.ok(text.includes(`정정할 신품가 ${plan.cells}칸`));
+  assert.ok(text.includes("직접 수정한 가격"), "The hint says prices edited by hand are not included");
+  const confirm = dialog.getByRole("button", { name: `선택한 ${plan.cells}칸 정정`, exact: true });
+  assert.ok(await confirm.isEnabled());
+
+  await dialog.getByLabel("정정 낚시대 검색", { exact: true }).fill("독야1");
+  const dokyaGroup = groups.filter({ has: page.getByRole("checkbox", { name: "송원 독야1 정정", exact: true }) });
+  await dokyaGroup.waitFor();
+  const dokyaRows = await dokyaGroup.getByTestId("rod-correction-cell").allInnerTexts();
+  assert.match(dokyaRows[0], /28칸[\s\S]*210,000원[\s\S]*198,000원[\s\S]*−12,000원/);
+  assert.match(dokyaRows[1], /36칸[\s\S]*290,000원[\s\S]*비움/);
+  await dialog.getByLabel("정정 구분", { exact: true }).selectOption("clear");
+  assert.equal(await dokyaGroup.getByTestId("rod-correction-cell").count(), 1, "The filter shows only cleared cells");
+  await dialog.getByLabel("정정 구분", { exact: true }).selectOption("all");
+  // Deselect 독야1 with the keyboard.
+  const dokyaCheck = dialog.getByRole("checkbox", { name: "송원 독야1 정정", exact: true });
+  await dokyaCheck.focus();
+  await page.keyboard.press("Space");
+  assert.equal(await dokyaCheck.isChecked(), false);
+  await dialog.getByLabel("정정 낚시대 검색", { exact: true }).fill("");
+  const selectedCells = plan.cells - dokya.corrections.length;
+  const confirmSelected = dialog.getByRole("button", { name: `선택한 ${selectedCells}칸 정정`, exact: true });
+  await confirmSelected.waitFor();
+  assert.ok(await dialog.getByRole("checkbox", { name: "송원 정정 예시대 정정", exact: true }).isChecked(), "Other rods stay selected");
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 1366, height: 768 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await noHorizontalOverflow(`rod correction dialog ${viewport.width}`);
+    const bounds = await confirmSelected.boundingBox();
+    assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= viewport.height && bounds.x >= 0 && bounds.x + bounds.width <= viewport.width, `Correction must stay reachable at ${viewport.width}px`);
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await page.screenshot({ path: `outputs/next-migration/rod-correction-dialog-${viewport.width}.png`, fullPage: false });
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await confirmSelected.click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByText(new RegExp(`낚시대 ${plan.entries.length - 1}종의 신품가 ${selectedCells}칸을 정정했습니다`)).waitFor();
+
+  // The list and the stored prices reflect the correction; the deselected rod and used prices are unchanged.
+  await page.getByLabel("낚시대 검색", { exact: true }).fill("정정 예시대");
+  const exampleRow = page.getByRole("row").filter({ has: page.getByRole("button", { name: "정정 예시대 수정", exact: true }) });
+  assert.equal(await exampleRow.locator('[data-label="신품가"]').innerText(), moneyRange([99000, 128000]));
+  await page.getByRole("button", { name: "정정 예시대 수정", exact: true }).click();
+  let editor = page.getByRole("dialog", { name: "낚시대 수정", exact: true });
+  assert.equal(await editor.getByLabel("30칸 신품가", { exact: true }).inputValue(), "128000");
+  assert.equal(await editor.getByLabel("32칸 신품가", { exact: true }).inputValue(), "99000", "A price typed by hand stays");
+  assert.equal(await editor.getByLabel("30칸 중고 판매가", { exact: true }).inputValue(), "70000");
+  assert.equal(await editor.getByLabel("32칸 중고 판매가", { exact: true }).inputValue(), "80000");
+  await editor.getByRole("button", { name: "취소", exact: true }).click();
+  await editor.waitFor({ state: "hidden" });
+  await page.getByLabel("낚시대 검색", { exact: true }).fill("독야1");
+  await page.getByLabel("브랜드 필터", { exact: true }).selectOption({ label: "송원" });
+  await page.getByRole("button", { name: "독야1 수정", exact: true }).click();
+  editor = page.getByRole("dialog", { name: "낚시대 수정", exact: true });
+  assert.equal(await editor.getByLabel("28칸 신품가", { exact: true }).inputValue(), "210000", "A deselected rod is not corrected");
+  assert.equal(await editor.getByLabel("36칸 신품가", { exact: true }).inputValue(), "290000");
+  await editor.getByRole("button", { name: "취소", exact: true }).click();
+  await editor.waitFor({ state: "hidden" });
+
+  // The rest can be corrected later; afterwards nothing is offered.
+  await page.waitForFunction(count => document.querySelector('[data-testid="rod-correction-open"]')?.textContent?.includes(`${count}칸`), dokya.corrections.length);
+  await open.click();
+  dialog = page.getByRole("dialog", { name: "가격 정정", exact: true });
+  await dialog.getByRole("button", { name: `선택한 ${dokya.corrections.length}칸 정정`, exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "독야1 수정", exact: true }).click();
+  editor = page.getByRole("dialog", { name: "낚시대 수정", exact: true });
+  assert.equal(await editor.getByLabel("28칸 신품가", { exact: true }).inputValue(), "198000");
+  assert.equal(await editor.getByLabel("36칸 신품가", { exact: true }).inputValue(), "", "A 신품가 the list no longer has is cleared");
+  assert.equal(await editor.getByLabel("36칸 중고 판매가", { exact: true }).inputValue(), "120000", "The length and its used price stay");
+  await editor.getByRole("button", { name: "취소", exact: true }).click();
+  await editor.waitFor({ state: "hidden" });
+  assert.match(await open.innerText(), /없음/);
+  assert.ok(await open.isDisabled(), "Nothing to correct disables the action");
+  await page.getByLabel("브랜드 필터", { exact: true }).selectOption("");
+  await page.getByLabel("낚시대 검색", { exact: true }).fill("");
 }

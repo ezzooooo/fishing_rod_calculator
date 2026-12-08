@@ -1,10 +1,11 @@
 import { normalizeBrand, normalizeFishingRod, normalizeQuoteRecord, quoteTotals, validateQuote, type Brand, type FishingRod, type QuoteRecord } from './domain';
-import { QuoteConflictError, importedRodData, importedRodUpdate, type AppRepository, type QuoteInput } from './repository';
+import { QuoteConflictError, correctReviewedRod, correctedRodUpdate, importedRodData, importedRodUpdate, type AppRepository, type QuoteInput } from './repository';
 import { cloneEquipmentItem, createEquipmentPreset, normalizeEquipmentCategory, normalizeEquipmentProduct, validateEquipmentCategory, validateEquipmentProduct, type EquipmentCategory, type EquipmentProduct } from './equipment';
 import { activeBrands, assertBrandAvailable, assertBrandDeletable, brandDocumentId, mergedBrandIdsFor, planBrandImport, resolveBrandId, validateBrandInput, type BrandInput } from './brands';
 import { planEquipmentCategoryImport, type EquipmentCategoryImportAliases } from './equipment-category-import';
 import { buildPurchaseOutcome, emptyPurchaseOutcome, purchaseOutcomeFor, type PurchaseOutcomeInput } from './purchase-outcome';
 import { planRodFill, planRodImport, RodImportPartialError, validateReviewedRods, type ReviewedRod } from './rod-import';
+import { planRodCorrections, RodCorrectionPartialError, validateReviewedRodPriceHistory, type ReviewedRodPriceHistory } from './rod-price-correction';
 
 function demoEquipmentCategories(): EquipmentCategory[] {
   return (['tent','platform','stand'] as const).map((kind,index)=>{
@@ -21,6 +22,8 @@ export class DemoRepository implements AppRepository {
   private rods: FishingRod[]=[
     normalizeFishingRod({id:'rod-1',name:'독야1',brandId:'brand-1',minValue:28,maxValue:36,lengths:[28,30,32,34,36],usedLengthPrices:{28:85000,30:92000,32:100000,34:110000,36:120000},newLengthPrices:{28:210000,32:250000,36:290000}}),
     normalizeFishingRod({id:'rod-2',name:'체어맨 블루',brandId:'brand-2',minValue:28,maxValue:36,lengths:[28,32,36],usedLengthPrices:{28:95000,32:105000,36:115000},newLengthPrices:{}}),
+    // Its 30칸 신품가 is an earlier reviewed value (see demo-reviewed-rods.ts); 32칸 was entered by hand.
+    normalizeFishingRod({id:'rod-3',name:'정정 예시대',brandId:'brand-1',minValue:30,maxValue:32,lengths:[30,32],usedLengthPrices:{30:70000,32:80000},newLengthPrices:{30:150000,32:99000}}),
   ];
   private equipmentCategories=demoEquipmentCategories();
   private equipmentProducts: EquipmentProduct[]=this.equipmentCategories.map((category,index)=>({id:`equipment-product-${index+1}`,name:['샘플 텐트','샘플 좌대','샘플 받침틀'][index],categoryId:category.id,brandId:'brand-1',specification:['2인용','900 × 1200','10단'][index],unit:category.unit,purchasePrice:[100000,200000,150000][index],salePrice:[150000,300000,220000][index],optionGroups:normalizeEquipmentCategory(category as unknown as Record<string,unknown>).optionGroups}));
@@ -92,6 +95,26 @@ export class DemoRepository implements AppRepository {
       }
       return {created,updated,unchanged:plan.entries.length-created-updated,brandsCreated:missing.length};
     }catch(error){throw wrote?new RodImportPartialError(error):error;}
+    finally{this.emit();}
+  }
+  async correctRodPrices(entries:readonly ReviewedRod[],history:readonly ReviewedRodPriceHistory[]){
+    const values=validateReviewedRods(entries),earlier=validateReviewedRodPriceHistory(history);
+    const rods=this.rods.map(rod=>({...rod,brandId:resolveBrandId(this.brands,rod.brandId)}));
+    const plan=planRodCorrections(this.brands,rods,values,earlier);
+    const now=new Date().toISOString();
+    let corrected=0,cells=0;
+    try{
+      // The Firebase per-rod transaction body, run against the stored demo rod.
+      const transaction={
+        get:async(id:string)=>{const rod=this.rods.find(value=>value.id===id);return {id,exists:()=>!!rod,data:()=>rod?structuredClone(rod) as unknown as Record<string,unknown>:undefined};},
+        update:(id:string,data:ReturnType<typeof correctedRodUpdate>)=>{this.rods=this.rods.map(value=>value.id===id?normalizeFishingRod({...value,...data},id):value);},
+      };
+      for(const entry of plan.entries){
+        const count=await correctReviewedRod(transaction,entry.rodId,entry.entry,entry.history,now);
+        if(count>0){corrected+=1;cells+=count;}
+      }
+      return {corrected,cells,unchanged:values.length-corrected};
+    }catch(error){throw corrected?new RodCorrectionPartialError(error):error;}
     finally{this.emit();}
   }
   async deleteRod(id:string){this.rods=this.rods.filter(rod=>rod.id!==id);this.emit();}

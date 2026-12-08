@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:browser": "tsx tests/browser-smoke.ts",
+    "build:reviewed-history": "node scripts/build_reviewed_rod_history.mjs",
     "deploy": "bash scripts/deploy_pages.sh",
     "test:production": "tsx tests/production-browser-smoke.ts"
   },
