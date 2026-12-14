@@ -182,6 +182,7 @@ export async function purchaseOutcomeBrowserFlow(page: Page): Promise<void> {
   await page.getByRole("button", { name: "용품 추가", exact: true }).click();
   picker = page.getByRole("dialog", { name: "용품 추가", exact: true });
   await picker.getByLabel("등록 제품 (선택)", { exact: true }).selectOption("equipment-product-1");
+  await picker.getByLabel("적용율", { exact: true }).selectOption("1");
   await picker.getByLabel("제품명", { exact: true }).fill(longEquipmentName);
   await picker.getByLabel("수량", { exact: true }).fill("2");
   await picker.getByRole("checkbox", { name: /롱플라이/ }).check();

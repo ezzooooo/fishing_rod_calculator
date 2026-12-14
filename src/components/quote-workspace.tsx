@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, ChevronRight, ClipboardCopy, Copy, FileText, History, ImageDown, Plus, Printer, RotateCcw, Search, ShoppingBag, Trash2, Pencil, X } from "lucide-react";
 import { useApp } from "@/lib/app-context";
 import { useQuoteDraft } from "@/lib/quote-draft-context";
-import { adjustedUnitPrice, availableLengths, buildQuoteText, componentLabel, groupQuoteItems, isEquipmentItem, listingGroup, modeLabel, newPriceForLength, priceForLength, quoteItemName, quoteItemSpecification, quoteItemUnit, quoteItemsFromDraft, quoteQuantityLabel, quoteSummary, quoteTotals, removeDraftRod, upsertDraftRod, validateQuote, type CalculationMode, type EquipmentQuoteItem, type FishingRod, type QuoteDraft, type QuoteDraftRod, type QuoteItem, type QuoteRecord, type RodQuoteItem } from "@/lib/domain";
+import { adjustedUnitPrice, availableLengths, buildQuoteText, componentLabel, defaultQuoteRate, groupQuoteItems, isEquipmentItem, listingGroup, modeLabel, newPriceForLength, priceForLength, quoteItemName, quoteItemSpecification, quoteItemUnit, quoteItemsFromDraft, quoteQuantityLabel, quoteSummary, quoteTotals, removeDraftRod, upsertDraftRod, validateQuote, type CalculationMode, type EquipmentQuoteItem, type FishingRod, type QuoteDraft, type QuoteDraftRod, type QuoteItem, type QuoteRecord, type RodQuoteItem } from "@/lib/domain";
 import { formatAppliedRate, formatDateKey, formatDateTime, formatLengthRange, formatMoney } from "@/lib/format";
 import { brandKey, brandSearchText, resolveBrandId } from "@/lib/brands";
 import type { Brand } from "@/lib/domain";
@@ -17,13 +17,12 @@ import { purchaseOutcomeFor, purchaseStatusLabel } from "@/lib/purchase-outcome"
 import { appendQuoteItems, applySavedRodGroupEditor, createSavedRodGroupEditor, savedRodEditUnitPrice, type SavedRodGroupEditor, type SavedRodGroupChange } from "@/lib/quote-editing";
 import { PurchaseOutcomePanel, PurchaseStatusBadge } from "@/components/purchase-outcome";
 import { Button, EmptyState, Field, Input, Modal, PageHeading, Textarea } from "@/components/ui";
+import { QuoteRateOptions, rateLabel } from "@/components/quote-rate-options";
 import { EquipmentPicker } from "@/components/equipment-picker";
 import styles from "./quote-workspace.module.css";
 
 export { QuoteDraftProvider } from "@/lib/quote-draft-context";
 
-const rateOptions = [.4, .45, .5, .55, .6, .65, .7, .75, .8, .85, .9, .95, 1];
-const rateLabel = (rate: number | null) => rate === null ? "직접 입력" : `${Number((rate * 100).toFixed(4))}%`;
 const rodLabel = (item: QuoteItem) => `${item.brandName ? `[${item.brandName}] ` : ""}${quoteItemName(item)}`;
 const referenceMoney = (price: number | null) => price === null ? "—" : formatMoney(price);
 const specificationLabel = (item: QuoteItem) => isEquipmentItem(item) ? item.specification : quoteItemSpecification(item);
@@ -137,9 +136,8 @@ export function QuoteBuilder() {
 type RodQuantityRow = { key: string; length: number; label: string; quantity: string; rate: number; unitPrice: number; finalUnitPrice: number; detail?: string; newPrice?: number | null; missingUsedPrice?: boolean };
 function RodQuantityFields({ name, description, rows, formId, selectionKey, onQuantity, onRate, onBulkRate }: { name: string; description: string; rows: RodQuantityRow[]; formId: string; selectionKey: string; onQuantity: (key: string, quantity: string) => void; onRate: (key: string, rate: number) => void; onBulkRate: (rate: number) => void }) {
   return <>
-    <div className={styles.pickerHeading}><div><h3>{name}</h3><p>{description}</p></div><Field label="적용율 일괄"><select className="control" key={selectionKey} aria-label="적용율 일괄" defaultValue="" onChange={event => { const rate = Number(event.target.value); if (Number.isFinite(rate)) onBulkRate(rate); }}><option value="" disabled>일괄 선택</option>{rateOptions.map(rate => <option key={rate} value={rate}>{rateLabel(rate)}</option>)}</select></Field></div>
+    <div className={styles.pickerHeading}><div><h3>{name}</h3><p>{description}</p></div><Field label="적용율 일괄"><select className="control" key={selectionKey} aria-label="적용율 일괄" defaultValue="" onChange={event => { const rate = Number(event.target.value); if (Number.isFinite(rate)) onBulkRate(rate); }}><option value="" disabled>일괄 선택</option><QuoteRateOptions /></select></Field></div>
     <div className={styles.pickerRows}>{rows.map((row, index) => {
-      const options = [...new Set([...rateOptions, row.rate])].sort((a, b) => a - b);
       return <div className={styles.pickerRow} key={row.key}>
         <div className={styles.pickerLength}><strong>{row.label}</strong><span>기준 {formatMoney(row.unitPrice)}</span>{row.missingUsedPrice && <span className={styles.pickerMissing}>중고 판매가 미입력</span>}{row.newPrice != null && <span className={styles.pickerReference}>신품가 {formatMoney(row.newPrice)}</span>}{row.detail && <span>{row.detail}</span>}</div>
         <Field label="수량"><Input aria-label={`${row.label} 수량`} data-testid={`quantity-${row.key}`} data-rod-quantity type="number" min={0} step={1} required value={row.quantity} onChange={event => onQuantity(row.key, event.target.value)} onKeyDown={event => {
@@ -151,7 +149,7 @@ function RodQuantityFields({ name, description, rows, formId, selectionKey, onQu
           if (next) next.focus();
           else form?.ownerDocument.querySelector<HTMLButtonElement>(`button[form="${formId}"][type="submit"]`)?.focus();
         }} /></Field>
-        <Field label="적용율"><select className="control" tabIndex={-1} aria-label={`${row.label} 적용율`} value={row.rate} onChange={event => onRate(row.key, Number(event.target.value))}>{options.map(rate => <option key={rate} value={rate}>{rateLabel(rate)}</option>)}</select></Field>
+        <Field label="적용율"><select className="control" tabIndex={-1} aria-label={`${row.label} 적용율`} value={row.rate} onChange={event => onRate(row.key, Number(event.target.value))}><QuoteRateOptions current={row.rate} /></select></Field>
         <div className={styles.pickerSubtotal}><span>소계</span><strong>{formatMoney(row.finalUnitPrice * Math.max(0, Number(row.quantity) || 0))}</strong></div>
       </div>;
     })}</div>
@@ -167,7 +165,7 @@ function RodPicker({ mode, rods, brands, groups, initial, appendToQuote = false,
   const initialLines = (rod: FishingRod): Record<string, RodLine> => {
     const group = existing.get(rod.id);
     const lengths = [...new Set([...availableLengths(rod), ...(group?.calculations.map(item => item.length) ?? [])])].sort((a, b) => a - b);
-    return Object.fromEntries(lengths.map(length => { const item = group?.calculations.find(value => value.length === length); return [length, { quantity: String(item?.quantity ?? 0), discountRate: item?.discountRate ?? .7, saleRate: item?.saleRate ?? .7 }]; }));
+    return Object.fromEntries(lengths.map(length => { const item = group?.calculations.find(value => value.length === length); return [length, { quantity: String(item?.quantity ?? 0), discountRate: item?.discountRate ?? defaultQuoteRate, saleRate: item?.saleRate ?? defaultQuoteRate }]; }));
   };
   const [selectedId, setSelectedId] = useState(initial?.rod.id ?? "");
   const [lines, setLines] = useState<Record<string, RodLine>>(() => initial ? initialLines(initial.rod) : {});

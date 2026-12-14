@@ -5,11 +5,12 @@ import { Check, PackagePlus, Plus, RotateCcw, Search, Trash2 } from "lucide-reac
 import { useApp } from "@/lib/app-context";
 import { useEquipmentCatalog } from "@/lib/equipment-context";
 import { calculateEquipmentQuoteItem, equipmentPriceForMode, type EquipmentOptionGroup, type EquipmentProduct } from "@/lib/equipment";
-import { listingGroup, modeLabel, type CalculationMode, type EquipmentComponentSnapshot, type EquipmentQuoteItem } from "@/lib/domain";
+import { defaultQuoteRate, listingGroup, modeLabel, type CalculationMode, type EquipmentComponentSnapshot, type EquipmentQuoteItem } from "@/lib/domain";
 import { formatAppliedRate, formatMoney } from "@/lib/format";
 import { brandKey, brandSearchText } from "@/lib/brands";
 import { Button, Field, Input, Modal } from "@/components/ui";
 import { listingFields, type PastListing } from "@/lib/listing-prices";
+import { QuoteRateOptions } from "@/components/quote-rate-options";
 import { PastListings, SelectedListing } from "@/components/past-listings";
 import styles from "./equipment-picker.module.css";
 
@@ -55,10 +56,14 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
   const [specification, setSpecification] = useState(initial?.specification ?? "");
   const [unit, setUnit] = useState(initial?.unit ?? "개");
   const [quantity, setQuantity] = useState(String(initial?.quantity ?? 1));
-  const [pricingMode, setPricingMode] = useState<"direct" | "rate">(initial?.pricingMode ?? "direct");
+  const [pricingTab, setPricingTab] = useState<EquipmentQuoteItem["pricingMode"]>("rate");
   const [basePrice, setBasePrice] = useState(initial?.baseUnitPrice == null ? "" : String(initial.baseUnitPrice));
-  const [directPrice, setDirectPrice] = useState(initial ? String(initial.directUnitPrice) : "");
-  const [rate, setRate] = useState(String((initial?.rate ?? .7) * 100));
+  const [directInput, setDirectInput] = useState(initial ? String(initial.directUnitPrice) : "");
+  // A null selection keeps an existing negotiated price until a percentage is chosen.
+  const [rate, setRate] = useState(initial ? initial.rate : defaultQuoteRate);
+  const keepSavedPrice = pricingTab === "rate" && rate === null && initial?.pricingMode === "direct";
+  const pricingMode = keepSavedPrice ? "direct" : pricingTab;
+  const directPrice = keepSavedPrice ? String(initial.directUnitPrice) : directInput;
   const [groups, setGroups] = useState<EquipmentOptionGroup[]>([]);
   const [components, setComponents] = useState<ComponentLine[]>(() => componentLines(initial));
   const [error, setError] = useState("");
@@ -76,10 +81,13 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
   const catalogCategory = categories.find(category => category.id === categoryId);
   const categorySelect = catalogCategory?.name === categoryName ? catalogCategory.id : customCategory;
 
+  function resetPricing(base: string, direct: string, nextRate: number | null = defaultQuoteRate) {
+    setPricingTab("rate"); setBasePrice(base); setDirectInput(direct); setRate(nextRate);
+  }
   function resetManual() {
     setSource(""); setProductId(null); setProductName(""); setBrandName(""); setSpecification("");
     setCategoryId("manual"); setCategoryName("기타 용품"); setUnit("개"); setQuantity("1");
-    setBasePrice(""); setDirectPrice(""); setPricingMode("direct"); setRate("70");
+    resetPricing("", "");
     setGroups([]); setComponents([]); setError("");
   }
   function chooseProduct(product: EquipmentProduct) {
@@ -90,8 +98,9 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
     setCategoryId(product.categoryId); setCategoryName(category?.name ?? "기타 용품");
     setBrandName(brands.find(value => value.id === product.brandId)?.name ?? "");
     setSpecification(product.specification); setUnit(product.unit || category?.unit || "개");
-    setQuantity("1"); setBasePrice(price == null ? "" : String(price)); setDirectPrice(price == null ? "" : String(price));
-    setPricingMode("direct"); setRate("70"); setGroups(structuredClone(product.optionGroups)); setComponents([]); setError("");
+    const priceText = price == null ? "" : String(price);
+    setQuantity("1"); resetPricing(priceText, priceText);
+    setGroups(structuredClone(product.optionGroups)); setComponents([]); setError("");
   }
   function pickListing(listing: PastListing) {
     const fields = listingFields(listing, mode, brands, categories);
@@ -100,7 +109,7 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
     setPickedListing(listing); setSource(""); setProductId(null);
     setCategoryId(fields.categoryId); setCategoryName(fields.categoryName); setUnit(fields.unit);
     setProductName(fields.productName); setBrandName(fields.brandName); setSpecification(fields.specification);
-    setPricingMode(fields.pricingMode); setBasePrice(fields.basePrice); setDirectPrice(fields.directPrice); setRate(fields.rate);
+    resetPricing(fields.basePrice, fields.directPrice, fields.rate);
     // Parts come from the post, not from the registered options of the category.
     setGroups([]); setComponents(fields.components); setError("");
   }
@@ -110,8 +119,7 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
       setSource(snapshotSource); setCategoryId(initial.categoryId); setCategoryName(initial.categoryName);
       setProductId(initial.productId); setProductName(initial.productName); setBrandName(initial.brandName);
       setSpecification(initial.specification); setUnit(initial.unit); setQuantity(String(initial.quantity));
-      setPricingMode(initial.pricingMode); setBasePrice(initial.baseUnitPrice == null ? "" : String(initial.baseUnitPrice));
-      setDirectPrice(String(initial.directUnitPrice)); setRate(String((initial.rate ?? .7) * 100));
+      resetPricing(initial.baseUnitPrice == null ? "" : String(initial.baseUnitPrice), String(initial.directUnitPrice), initial.rate);
       setGroups([]); setComponents(componentLines(initial)); setError(""); return;
     }
     if (!value) { resetManual(); return; }
@@ -153,14 +161,13 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
   function toItem(): EquipmentQuoteItem {
     const missingPrice = components.find(component => component.unitPrice.trim() === "");
     if (missingPrice) throw new Error(`${missingPrice.choiceName.trim() || "추가 구성품"}의 추가 단가를 입력해주세요. 추가금이 없으면 0원을 입력하세요.`);
-    const savedRate = initial?.rate != null && rate === String(initial.rate * 100) ? initial.rate : Number(rate) / 100;
     const item = calculateEquipmentQuoteItem({
       kind: "equipment", id: lineId, categoryId, categoryName: categoryName.trim(), productId,
       productName: productName.trim(), brandName: brandName.trim(), specification: specification.trim(),
       unit: unit.trim(), quantity: Number(quantity), pricingMode, baseUnitPrice: optionalNumber(basePrice),
-      directUnitPrice: directPrice.trim() === "" ? (pricingMode === "rate" ? 0 : Number.NaN) : Number(directPrice),
+      directUnitPrice: pricingMode === "rate" ? Math.max(0, Number(directPrice)) : optionalNumber(directPrice) ?? Number.NaN,
       components: components.map(component => ({ ...component, choiceName: component.choiceName.trim(), quantity: Number(component.quantity), unitPrice: component.unitPrice.trim() === "" ? Number.NaN : Number(component.unitPrice) })),
-      unitPrice: null, rate: pricingMode === "rate" ? (rate.trim() === "" ? Number.NaN : savedRate) : null, finalUnitPrice: 0,
+      unitPrice: null, rate: pricingMode === "rate" ? rate : null, finalUnitPrice: 0,
     });
     // Metadata/quantity changes retain the originally agreed unit-price snapshot.
     const unchangedPrices = initial && initial.pricingMode === item.pricingMode && initial.baseUnitPrice === item.baseUnitPrice &&
@@ -212,10 +219,22 @@ export function EquipmentPicker({ mode, initial, onClose, onApply }: Props) {
       </div>
       {!pickedListing && !showSearchListings && <PastListings categoryName={categoryName} name={productName} brand={brandName} specification={specification} onSelect={pickListing} />}
       <section className={styles.priceSection} aria-label="용품 가격 입력">
-        <div className={styles.sectionHeading}><h3>가격</h3><div className={styles.priceToggle}><button type="button" aria-pressed={pricingMode === "direct"} onClick={() => setPricingMode("direct")}>금액 직접 입력</button><button type="button" aria-pressed={pricingMode === "rate"} onClick={() => setPricingMode("rate")}>적용율 계산</button></div></div>
+        <div className={styles.sectionHeading}><h3>가격</h3><div className={styles.priceToggle}>
+          <button type="button" aria-pressed={pricingTab === "rate"} onClick={() => setPricingTab("rate")}>적용율 계산</button>
+          <button type="button" aria-pressed={pricingTab === "direct"} onClick={() => setPricingTab("direct")}>금액 직접 입력</button>
+        </div></div>
         <div className={styles.priceGrid}>
-          <Field label={pricingMode === "rate" ? "본체 기준 단가 (원)" : "본체 기준 단가 (선택)"} hint={pricingMode === "rate" ? "구성 금액을 더한 기준 단가에 적용율을 계산합니다." : "모르면 비워두세요. 실제 0원과 구분해 기록합니다."}><Input type="number" min={0} step={1} required={pricingMode === "rate"} value={basePrice} onChange={event => setBasePrice(event.target.value)} placeholder="기준 가격 미입력" /></Field>
-          {pricingMode === "direct" ? <Field label={`본체 ${modePriceLabel(mode)} (원)`} hint="추가 구성 금액을 제외한 협의 단가입니다."><Input type="number" min={0} step={1} required value={directPrice} onChange={event => setDirectPrice(event.target.value)} placeholder="금액 입력" /></Field> : <Field label="적용율 (%)" hint="구성 포함 기준 단가에 적용합니다."><Input type="number" min={0} max={100} step="any" required value={rate} onChange={event => setRate(event.target.value)} /></Field>}
+          <Field label={pricingMode === "rate" ? "본체 기준 단가 (원)" : "본체 기준 단가 (선택)"} hint={pricingMode === "rate" ? "본체 단가에 구성 금액을 더한 뒤 적용율을 곱합니다." : "모르면 비워두세요. 실제 0원과 구분해 기록합니다."}><Input type="number" min={0} step={1} required={pricingMode === "rate"} value={basePrice} onChange={event => setBasePrice(event.target.value)} placeholder="기준 가격 미입력" /></Field>
+          {pricingTab === "rate" ? (
+            <Field label="적용율" hint={rate === null ? "적용율을 선택하면 기준 단가로 다시 계산합니다." : "40%부터 100%까지 5% 단위로 선택하세요."}>
+              <select className="control" value={rate ?? ""} onChange={event => setRate(event.target.value === "" ? null : Number(event.target.value))}>
+                {source === snapshotSource && initial?.pricingMode === "direct" && <option value="">기존 직접 입력가 유지</option>}
+                <QuoteRateOptions current={source === snapshotSource ? initial?.rate : rate} />
+              </select>
+            </Field>
+          ) : (
+            <Field label={`본체 ${modePriceLabel(mode)} (원)`} hint="추가 구성 금액을 제외한 협의 단가입니다."><Input type="number" min={0} step={1} required value={directInput} onChange={event => setDirectInput(event.target.value)} placeholder="금액 입력" /></Field>
+          )}
         </div>
       </section>
       {!!groups.length && <section className={styles.optionsSection} aria-label="제품 구성 선택"><div className={styles.sectionHeading}><h3>추가 구성 선택</h3><span>본체 1{unit || "개"}당 구성</span></div>

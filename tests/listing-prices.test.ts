@@ -22,13 +22,13 @@ const categories = [{ id: "c1", name: "받침틀", unit: "개" }, { id: "c2", na
 
 test("a selected listing becomes a purchase item at 70% of its price", () => {
   const fields = listingFields(listing(), "purchase", brands, categories);
-  assert.deepEqual(fields, { categoryId: "c2", categoryName: "좌대·발판", unit: "대", productName: "나이스 좌대", brandName: "동일레저", specification: "1000x1200", pricingMode: "rate", basePrice: "180000", directPrice: "", rate: "70", components: [] });
-  const item = calculateEquipmentQuoteItem({ kind: "equipment", id: "q", productId: null, quantity: 2, components: [], categoryId: fields.categoryId, categoryName: fields.categoryName, productName: fields.productName, brandName: fields.brandName, specification: fields.specification, unit: fields.unit, pricingMode: fields.pricingMode, baseUnitPrice: Number(fields.basePrice), directUnitPrice: 0, rate: .7, unitPrice: null, finalUnitPrice: 0 });
+  assert.deepEqual(fields, { categoryId: "c2", categoryName: "좌대·발판", unit: "대", productName: "나이스 좌대", brandName: "동일레저", specification: "1000x1200", basePrice: "180000", directPrice: "", rate: .7, components: [] });
+  const item = calculateEquipmentQuoteItem({ kind: "equipment", id: "q", productId: null, quantity: 2, components: [], categoryId: fields.categoryId, categoryName: fields.categoryName, productName: fields.productName, brandName: fields.brandName, specification: fields.specification, unit: fields.unit, pricingMode: "rate", baseUnitPrice: Number(fields.basePrice), directUnitPrice: 0, rate: fields.rate, unitPrice: null, finalUnitPrice: 0 });
   assert.equal(item.finalUnitPrice, 126000);
 });
-test("a sale quote uses the listed price itself", () => {
+test("a sale quote starts at 100% of the listed price", () => {
   const fields = listingFields(listing(), "sale", brands, categories);
-  assert.deepEqual([fields.pricingMode, fields.directPrice], ["direct", "180000"]);
+  assert.deepEqual([fields.basePrice, fields.directPrice, fields.rate], ["180000", "180000", 1]);
 });
 test("unclear prices, unregistered names and older server answers stay for staff to fill in", () => {
   assert.equal(listingFields(listing({ price: { min: 220000, max: 1000000, mixed: true } }), "purchase", brands, categories).basePrice, "");

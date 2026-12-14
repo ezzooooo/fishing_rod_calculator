@@ -1,6 +1,6 @@
 import { firebaseServices } from "./firebase";
 import { findBrandByName } from "./brands";
-import { listingGroup, type Brand, type CalculationMode } from "./domain";
+import { defaultQuoteRate, listingGroup, type Brand, type CalculationMode } from "./domain";
 import type { EquipmentCategory } from "./equipment";
 import { formatMoney } from "./format";
 
@@ -38,7 +38,8 @@ export function listingFields(listing: PastListing, mode: CalculationMode, brand
   return {
     categoryId: category?.id ?? "manual", categoryName: category?.name ?? boardNames[item.category] ?? "기타 용품", unit: category?.unit || "개",
     productName: item.name.slice(0, 120), brandName: (brand?.name ?? item.brand).slice(0, 120), specification: item.specification.slice(0, 500),
-    pricingMode: mode === "purchase" ? "rate" as const : "direct" as const, basePrice: price, directPrice: mode === "purchase" ? "" : price, rate: "70",
+    // Keep the listed sale amount intact while allowing staff to change the percentage.
+    basePrice: price, directPrice: mode === "purchase" ? "" : price, rate: mode === "sale" ? 1 : defaultQuoteRate,
     // The listed price already covers the whole set, so parts add nothing to it.
     components: (item.components ?? []).map((part, index) => ({ groupId: listingGroup, groupName: "구성", choiceId: String(index + 1), choiceName: part.name.slice(0, 120), quantity: String(part.quantity), unitPrice: "0" })),
   };

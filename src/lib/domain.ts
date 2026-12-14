@@ -3,6 +3,7 @@ import { normalizeEquipmentQuoteItem, validateEquipmentQuoteItem } from "./equip
 import { normalizeBrandAliases } from "./brands";
 import { normalizePurchaseOutcome, type PurchaseOutcome } from "./purchase-outcome";
 
+export const defaultQuoteRate = .7;
 export type CalculationMode = "purchase" | "sale";
 export type PriceMap = Record<string, number>;
 

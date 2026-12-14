@@ -34,6 +34,10 @@ export async function quoteDetailAddBrowserFlow(page: Page): Promise<void> {
     await picker.getByLabel("등록 제품 (선택)", { exact: true }).selectOption("equipment-product-1");
     await picker.getByLabel("수량", { exact: true }).fill("2");
     await picker.getByRole("checkbox", { name: /롱플라이/ }).check();
+    const rate = picker.getByRole("combobox", { name: "적용율", exact: true });
+    assert.equal(await rate.inputValue(), "0.7");
+    assert.match(await picker.locator("footer").innerText(), /147,000원/, "Apply 70% to the base and extras before multiplying by two");
+    await rate.selectOption("1");
     if (checkBackdrop) {
       await page.mouse.click(2, 2);
       assert.equal(await picker.isVisible(), true, "An accidental backdrop click must retain equipment inputs");
@@ -153,6 +157,7 @@ export async function quoteDetailAddBrowserFlow(page: Page): Promise<void> {
   await picker.getByLabel("제품명", { exact: true }).fill("직접 입력 받침대");
   await picker.getByLabel("수량", { exact: true }).fill("2");
   await picker.getByLabel("단위", { exact: true }).fill("대");
+  await picker.getByRole("button", { name: "금액 직접 입력" }).click();
   await picker.getByLabel("본체 매입 단가 (원)", { exact: true }).fill("12345");
   await applyPicker(picker);
   assert.equal(await total().innerText(), "776,690원", "Direct equipment prices stay exact and multiply quantity only once");
@@ -173,6 +178,18 @@ export async function quoteDetailAddBrowserFlow(page: Page): Promise<void> {
   const manualEditor = page.getByRole("dialog", { name: "견적 항목 수정", exact: true });
   assert.equal(await manualEditor.getByLabel("수량", { exact: true }).inputValue(), "4", "Existing-row manual editing remains available");
   await manualEditor.getByRole("button", { name: "취소", exact: true }).click();
+  await table().getByRole("button", { name: /직접 입력 받침대.*항목 수정/ }).click();
+  picker = page.getByRole("dialog", { name: "용품 항목 수정", exact: true });
+  assert.equal(await picker.getByRole("button", { name: "적용율 계산" }).getAttribute("aria-pressed"), "true");
+  const rate = picker.getByRole("combobox", { name: "적용율", exact: true });
+  assert.equal(await rate.inputValue(), "", "A saved negotiated price has no percentage");
+  await picker.getByLabel("수량", { exact: true }).fill("3");
+  assert.match(await picker.locator("footer").innerText(), /37,035원/);
+  await rate.selectOption("0.65");
+  await picker.getByLabel("본체 기준 단가 (원)").fill("20000");
+  assert.match(await picker.locator("footer").innerText(), /39,000원/);
+  await picker.getByRole("button", { name: "변경 반영" }).click();
+  assert.equal(await total().innerText(), "791,000원");
   picker = await openRod("rod-2");
   await picker.getByLabel("36칸 수량", { exact: true }).fill("3");
   await applyPicker(picker);
