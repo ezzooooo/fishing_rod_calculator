@@ -37,6 +37,7 @@ migrate_working_dir/
 # Next.js web application
 /node_modules/
 /.next/
+/.wrangler/
 /out/
 /outputs/
 /test-results/

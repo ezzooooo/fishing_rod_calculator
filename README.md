@@ -2,7 +2,7 @@
 
 Next.js App Router, React, TypeScript, Tailwind CSS로 만든 직원용 낚시대·용품 견적 도구입니다. `fishjoongo-renewal`과 같은 `src/app` · `src/components` · `src/lib` 구성을 사용합니다.
 
-기존 Firebase Auth 계정과 Cloud Firestore 데이터를 그대로 연결합니다. 브랜드·낚시대·견적 기록을 다른 데이터베이스로 옮기지 않습니다.
+기존 Firebase Auth 계정과 Firestore의 본인 직원 문서(`staff/{uid}`)를 유지합니다. 전환 후 브랜드, 낚싯대, 용품 분류, 용품 제품, 견적의 원본은 매장 사이트와 같은 Neon DB에 둡니다. 견적의 당시 이름, 금액, 구성과 문서 ID를 함께 이전합니다.
 
 ## 실행
 
@@ -24,7 +24,7 @@ npm run dev
 - 분류별 구성 템플릿, 제품별 단일/다중/수량 선택 구성과 증감 가격 관리
 - 전체 합계 확인, 견적 한 번에 저장, 제목·고객명·메모·항목 수정
 - 당시 이름·단가·적용율·금액·기록 시간을 보존하는 견적 내역
-- 수정 버전(`revision`)을 확인하는 Firestore 트랜잭션으로 동시 수정 보호
+- 수정 버전(`revision`)을 확인하는 PostgreSQL 트랜잭션으로 동시 수정 보호
 - 전체 견적 텍스트·이미지 복사, 한 장의 PNG 저장, 인쇄·PDF 저장
 - 공통 브랜드 관리와 제품 관리의 낚시대·용품·분류/구성 탭
 - 관리자용 JSON 백업·가져오기 및 기본 데이터 불러오기
@@ -59,7 +59,9 @@ npm run dev
 - `src/lib/domain.ts`: 데이터 호환과 계산 로직
 - `src/lib/equipment.ts`: 용품·구성 검증, 템플릿 병합과 가격 계산
 - `src/lib/equipment-context.tsx`: 용품·분류 실시간 구독과 독립 오류 처리
-- `src/lib/repository.ts`: Firebase 실시간 구독·CRUD·견적 트랜잭션
+- `src/lib/repository.ts`와 `src/lib/neon-repository.ts`에서 목록 구독과 저장을 처리합니다.
+- `src/backend`에서 Firebase 토큰과 현재 직원 권한을 확인한 후 Neon을 읽고 씁니다. 전체 교체는 기존 관리자에게만 허용합니다.
+- `scripts/firestore-transfer.ts`에서 같은 시각의 다섯 목록을 백업하고 ID와 모든 필드가 일치하는지 대조합니다.
 - `src/lib/rod-import.ts`: 검토 낚시대 목록 검증과 빈칸 보완 계획
 - `src/lib/rod-price-correction.ts`: 예전 검토 신품가 기록 검증과 가격 정정 계획
 - `src/lib/app-context.tsx`: 로그인·직원 권한·공용 카탈로그 상태
@@ -96,13 +98,11 @@ npm run test:production
 ./scripts/deploy_pages.sh
 ```
 
-반드시 이 스크립트를 사용합니다. 로컬 Firebase 설정을 불러와 빌드한 뒤 기존 Pages 프로젝트에 배포합니다. 리뉴얼 프로젝트의 Workers·Postgres·R2는 이 도구에 필요하지 않아 가져오지 않았습니다. 견적 ID는 정적 경로에서 조회할 수 있도록 `/quotes/detail?id=...`로 표시합니다.
+첫 전환은 매장 사이트의 `src/scripts/rod-cutover/launch.mjs`에서 시작합니다. 위 스크립트는 전환 중 검증된 화면을 올릴 때와 전환 이후 화면을 배포할 때 사용합니다. 전환 전에 화면이나 `firestore.rules`만 먼저 올리면 직원 업무가 중단됩니다. 전환 절차와 중단 시 확인 방법은 매장 저장소의 `docs/rod-cutover.md`에 있습니다.
 
-견적 기능을 처음 운영에 적용할 때는 보안 규칙도 반영해야 합니다.
+로그인 후 현재 직원의 `enabled` 값은 계속 실시간으로 확인합니다. 업무 데이터는 매장 사이트의 `/api/helper/`를 거쳐 공개 주소가 없는 `fishjoongo-helper-data` Worker에 요청합니다. 해당 Worker는 Hyperdrive를 사용합니다. 브라우저에는 DB 비밀번호나 관리자 키를 넣지 않습니다. 견적은 기존 `/quotes/detail?id=...` 주소에서 열립니다.
 
-```bash
-firebase deploy --only firestore:rules --project frc-staff-juwon-20260226
-```
+저장에 성공하면 연결된 기기에 변경된 목록 이름만 전송합니다. 각 기기는 현재 보고 있는 목록의 버전을 확인하고 변경이 있을 때만 다시 읽습니다. 판매 사이트에는 낚싯대 가격표가 바뀌었다는 신호와 글쓰기에 필요한 항목만 전달됩니다. 화면이나 네트워크가 돌아오면 다시 확인합니다. 주기적인 Firebase 자료 복사는 없습니다.
 
 `public/flutter_service_worker.js`와 앱의 정리 코드가 기존 Flutter 서비스 워커를 해제합니다. 새 앱은 오프라인 우선 캐시를 사용하지 않습니다.
 

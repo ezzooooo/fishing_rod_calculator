@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Firestore } from "firebase/firestore";
+import { NeonRepository } from '../src/lib/neon-repository';
 import { normalizeQuoteRecord, quoteTotals, type EquipmentQuoteItem, type QuoteRecord } from "../src/lib/domain";
 import { DemoRepository } from "../src/lib/demo-repository";
-import { FirebaseRepository, QuoteConflictError, type AppRepository, type QuoteInput } from "../src/lib/repository";
+import { QuoteConflictError, type AppRepository, type QuoteInput } from "../src/lib/repository";
 import { buildPurchaseOutcome, emptyPurchaseOutcome, normalizePurchaseOutcome, purchaseItemsMatch, purchaseOutcomeFor, purchaseSourceItems, purchaseStatusLabel, selectedPurchaseItems, type PurchaseOutcomeInput } from "../src/lib/purchase-outcome";
 
 function input(): QuoteInput {
@@ -231,7 +231,7 @@ describe("purchase outcome repository isolation", () => {
 
   it("checks enabled staff authorization before accessing Firebase", async () => {
     for (const session of [{ uid: null, authorized: false }, { uid: "staff", authorized: false }, { uid: null, authorized: true }]) {
-      const repository = new FirebaseRepository({} as Firestore, () => session);
+      const repository = new NeonRepository(async () => { throw Error("unexpected call"); }, () => session);
       await assert.rejects(repository.updatePurchaseOutcome(record(), result()), /로그인한 직원만/);
     }
   });

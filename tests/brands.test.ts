@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Firestore } from 'firebase/firestore';
+import { NeonRepository } from '../src/lib/neon-repository';
 import { activeBrands, assertBrandAvailable, brandDocumentId, brandSearchText, findBrandByName, matchesBrand, normalizeBrandAliases, planBrandImport, resolveBrandId, validateBrandInput } from '../src/lib/brands';
 import { normalizeBrand, type Brand, type FishingRod, type QuoteRecord } from '../src/lib/domain';
 import type { EquipmentProduct } from '../src/lib/equipment';
 import { DemoRepository } from '../src/lib/demo-repository';
-import { FirebaseRepository, type AppRepository } from '../src/lib/repository';
+import { type AppRepository } from '../src/lib/repository';
 
 function readBrands(repository: AppRepository): Promise<Brand[]> {
   return new Promise((resolve, reject) => { const stop = repository.watchBrands(value => { stop(); resolve(value); }, reject); });
@@ -183,7 +183,7 @@ describe('additive confirmed brand registration', () => {
   });
 
   it('authorizes bulk imports before touching Firebase', async () => {
-    const repository = new FirebaseRepository({} as Firestore, () => ({ uid: null, authorized: false }));
+    const repository = new NeonRepository(async () => { throw Error("unexpected call"); }, () => ({ uid: null, authorized: false }));
     await assert.rejects(repository.importBrands([{ name: '동일레저', aliases: ['동일'] }]), /로그인한 직원만/);
   });
 

@@ -2,7 +2,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
-export const SYSTEM_SETTINGS_ADMIN_UID = 'dQtjIk9jVyg347foJj1mqcznI2x2';
+export { SYSTEM_SETTINGS_ADMIN_UID } from './helper-contract';
 export function firebaseServices() {
   const apiKey=process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
   if(!apiKey) throw new Error('Firebase 웹 API 키가 설정되지 않았습니다. .env.local의 NEXT_PUBLIC_FIREBASE_API_KEY를 확인해주세요.');

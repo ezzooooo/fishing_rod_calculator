@@ -47,7 +47,7 @@ function CategoryEditor({ category, onClose, onSaved }: { category?: EquipmentCa
     const value: EquipmentCategory = { id: category?.id ?? crypto.randomUUID(), name: name.trim(), unit: unit.trim(), optionGroups: groups, createdAt: category?.createdAt ?? new Date().toISOString(), updatedAt: category ? new Date().toISOString() : null };
     try { validateEquipmentCategory(value); } catch (failure) { setError(failure instanceof Error ? failure.message : "분류와 구성 정보를 확인해주세요."); return; }
     setBusy(true); setError("");
-    try { await repository.saveEquipmentCategory(value); onSaved?.(structuredClone(value)); notify("용품 분류와 기본 구성을 저장했습니다.", "success"); onClose(); }
+    try { await repository.saveEquipmentCategory(value, category ? { updatedAt: category.updatedAt } : null); onSaved?.(structuredClone(value)); notify("용품 분류와 기본 구성을 저장했습니다.", "success"); onClose(); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "분류를 저장하지 못했습니다. 다시 시도해주세요."); }
     finally { setBusy(false); }
   }
@@ -122,7 +122,7 @@ function ProductEditor({ product, duplicate = false, onClose }: { product?: Equi
     const value: EquipmentProduct = { id: product && !duplicate ? product.id : crypto.randomUUID(), name: name.trim(), categoryId, brandId, specification: specification.trim(), unit: unit.trim(), purchasePrice: purchase, salePrice: sale, optionGroups: groups, createdAt: product && !duplicate ? product.createdAt ?? new Date().toISOString() : new Date().toISOString(), updatedAt: product && !duplicate ? new Date().toISOString() : null };
     try { validateEquipmentProduct(value); } catch (failure) { setError(failure instanceof Error ? failure.message : "제품 정보를 확인해주세요."); return; }
     setBusy(true); setError("");
-    try { await repository.saveEquipmentProduct(value); notify("용품 제품과 구성을 저장했습니다.", "success"); onClose(); }
+    try { await repository.saveEquipmentProduct(value, product && !duplicate ? { updatedAt: product.updatedAt } : null); notify("용품 제품과 구성을 저장했습니다.", "success"); onClose(); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "제품을 저장하지 못했습니다. 다시 시도해주세요."); }
     finally { setBusy(false); }
   }

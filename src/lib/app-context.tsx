@@ -4,7 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut as firebaseSignOut } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { firebaseServices, isDemoMode, SYSTEM_SETTINGS_ADMIN_UID } from './firebase';
-import { FirebaseRepository, asError, type AppRepository } from './repository';
+import { NeonRepository } from './neon-repository';
+import { asError, type AppRepository } from './repository';
 import { DemoRepository } from './demo-repository';
 import type { Brand, FishingRod } from './domain';
 import { upsertSavedBrand } from './brands';
@@ -45,7 +46,11 @@ export function AppProvider({children}:{children:ReactNode}) {
       if(demo){session.current={uid:'demo-staff',authorized:true};setUser({uid:'demo-staff',email:'preview@example.test'});setRepository(new DemoRepository({brandSnapshotDelayMs:Number(process.env.NEXT_PUBLIC_DEMO_BRAND_SNAPSHOT_DELAY_MS)||0}));setStatus('authorized');return;}
       try{
         const services=firebaseServices();
-        setRepository(new FirebaseRepository(services.database,()=>session.current));
+        setRepository(new NeonRepository(async uid => {
+          const current=services.auth.currentUser;
+          if(!current || current.uid!==uid) throw new Error('로그인한 직원이 변경되었습니다.');
+          return current.getIdToken();
+        },()=>session.current));
         stopAuth=onAuthStateChanged(services.auth,firebaseUser=>{
           if(!alive)return;
           stopStaff();session.current={uid:firebaseUser?.uid??null,authorized:false};setBrands([]);setRods([]);setCatalogError(null);
@@ -66,7 +71,7 @@ export function AppProvider({children}:{children:ReactNode}) {
     if(status!=='authorized'||!repository)return;
     let alive=true;const markReady=createCatalogReadinessTracker();
     queueMicrotask(()=>{if(alive){setCatalogLoading(true);setCatalogError(null);}});
-    const ready=(source:CatalogSource)=>{if(markReady(source))setCatalogLoading(false);};
+    const ready=(source:CatalogSource)=>{if(markReady(source)){setCatalogLoading(false);setCatalogError(null);}};
     const fail=(error:Error)=>{if(alive){setCatalogError(error.message);setCatalogLoading(false);}};
     const stopBrands=repository.watchBrands(value=>{if(alive){setBrands(value);ready('brands');}},fail);
     const stopRods=repository.watchRods(value=>{if(alive){setRods(value);ready('rods');}},fail);

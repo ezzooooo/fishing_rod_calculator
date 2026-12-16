@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Firestore } from "firebase/firestore";
+import { NeonRepository } from '../src/lib/neon-repository';
 
 import { DemoRepository } from "../src/lib/demo-repository";
 import {
@@ -17,7 +17,6 @@ import { planRodImport, validateReviewedRods } from "../src/lib/rod-import";
 import { planRodCorrections, validateReviewedRodPriceHistory } from "../src/lib/rod-price-correction";
 import {
   correctReviewedRod,
-  FirebaseRepository,
   fillImportedRod,
   QuoteConflictError,
   type AppRepository,
@@ -250,8 +249,7 @@ describe("preview repository data compatibility", () => {
   });
 });
 
-describe("Firebase authorization happens before SDK access", () => {
-  const invalidDatabase = {} as Firestore;
+describe("Staff authorization happens before Neon access", () => {
   const authorizationError = /로그인한 직원만/;
 
   for (const [name, state] of [
@@ -260,7 +258,7 @@ describe("Firebase authorization happens before SDK access", () => {
     ["missing user ID", { uid: null, authorized: true }],
   ] as const) {
     it(`rejects quote mutations for ${name}`, async () => {
-      const repository = new FirebaseRepository(invalidDatabase, () => state);
+      const repository = new NeonRepository(async () => { throw Error("unexpected call"); }, () => state);
       await assert.rejects(repository.createQuote(quoteInput()), authorizationError);
       await assert.rejects(repository.updateQuote(existingRecord()), authorizationError);
       await assert.rejects(repository.deleteQuote("quote-1"), authorizationError);
@@ -274,8 +272,8 @@ describe("Firebase authorization happens before SDK access", () => {
     });
   }
 
-  it("rejects catalogue writes and subscriptions without initializing Firebase", async () => {
-    const repository = new FirebaseRepository(invalidDatabase, () => ({ uid: null, authorized: false }));
+  it("rejects catalogue writes and subscriptions without making a network request", async () => {
+    const repository = new NeonRepository(async () => { throw Error("unexpected call"); }, () => ({ uid: null, authorized: false }));
     const brand: Brand = { id: "brand-1", name: "송원" };
     const rod = normalizeFishingRod({ id: "rod-1", name: "독야", brandId: brand.id, lengthPrices: { "18": 10000 } });
     await assert.rejects(repository.createBrand(brand.name), authorizationError);
@@ -294,7 +292,7 @@ describe("Firebase authorization happens before SDK access", () => {
 
   it("checks the current session again after an account loses access", async () => {
     let session = { uid: "staff", authorized: true };
-    const repository = new FirebaseRepository(invalidDatabase, () => session);
+    const repository = new NeonRepository(async () => { throw Error("unexpected call"); }, () => session);
     session = { uid: "staff", authorized: false };
     await assert.rejects(repository.createQuote(quoteInput()), authorizationError);
     await assert.rejects(repository.updateQuote(existingRecord()), authorizationError);

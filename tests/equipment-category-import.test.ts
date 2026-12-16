@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { Firestore } from 'firebase/firestore';
+import { NeonRepository } from '../src/lib/neon-repository';
 import { DemoRepository } from '../src/lib/demo-repository';
 import { equipmentCategoryDraftAliases, equipmentCategoryDrafts } from '../src/lib/equipment-category-drafts';
 import { planEquipmentCategoryImport } from '../src/lib/equipment-category-import';
 import { type EquipmentCategory, type EquipmentOptionChoice, type EquipmentOptionGroup } from '../src/lib/equipment';
-import { FirebaseRepository } from '../src/lib/repository';
 
 const choice = (id: string, label = id, purchasePrice: number | null = null, salePrice: number | null = null): EquipmentOptionChoice => ({ id, label, purchasePrice, salePrice });
 const group = (id: string, name = id, choices = [choice('item')]): EquipmentOptionGroup => ({ id, name, choices, selection: 'multiple', required: false });
@@ -138,7 +137,7 @@ describe('equipment category repository import', () => {
 
   it('rejects unauthorized Firebase imports before touching the SDK', async () => {
     for (const session of [{ uid: null, authorized: false }, { uid: 'disabled', authorized: false }, { uid: null, authorized: true }]) {
-      const repository = new FirebaseRepository({} as Firestore, () => session);
+      const repository = new NeonRepository(async () => { throw Error("unexpected call"); }, () => session);
       await assert.rejects(repository.importEquipmentCategories([category()]), /로그인한 직원/);
     }
   });

@@ -196,9 +196,9 @@ function RodEditor({ rod, onClose }: { rod?: FishingRod; onClose: () => void }) 
     const used = Object.values(entered.used);
     setBusy(true); setError("");
     try {
-      await repository.saveRod({ id: rod?.id ?? crypto.randomUUID(), name: name.trim(), brandId, minValue: lengths[0], maxValue: lengths[lengths.length - 1], usedPrice: used.length ? used.reduce((total, price) => total + price, 0) / used.length : 0, lengths, usedLengthPrices: entered.used, newLengthPrices: entered.new, createdAt: rod?.createdAt ?? new Date().toISOString(), updatedAt: rod ? new Date().toISOString() : null });
+      await repository.saveRod({ id: rod?.id ?? crypto.randomUUID(), name: name.trim(), brandId, minValue: lengths[0], maxValue: lengths[lengths.length - 1], usedPrice: used.length ? used.reduce((total, price) => total + price, 0) / used.length : 0, lengths, usedLengthPrices: entered.used, newLengthPrices: entered.new, createdAt: rod?.createdAt ?? new Date().toISOString(), updatedAt: rod ? new Date().toISOString() : null }, rod ? { updatedAt: rod.updatedAt } : null);
       notify("낚시대 가격표를 저장했습니다.", "success"); onClose();
-    } catch { setError("가격표를 저장하지 못했습니다. 잠시 후 다시 시도해주세요."); }
+    } catch (error) { setError(error instanceof Error ? error.message : "가격표를 저장하지 못했습니다. 잠시 후 다시 시도해주세요."); }
     finally { setBusy(false); }
   }
   return <Modal wide title={rod ? "낚시대 수정" : "낚시대 추가"} closeOnBackdrop={false} onClose={busy ? undefined : onClose} footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>취소</Button><Button type="submit" form="rod-editor" disabled={busy || !brands.length}>{busy ? "저장 중…" : "가격표 저장"}</Button></>}>
