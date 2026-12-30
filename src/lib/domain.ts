@@ -372,7 +372,7 @@ export function quoteSummary(items: QuoteItem[]): QuoteSummary {
   };
 }
 
-/** Keep the first appearance of each rod snapshot and each item's order. */
+/** Keep the first appearance of each group; sort rod lines by length while preserving equal-length order. */
 export function groupQuoteItems(items: QuoteItem[]): QuoteItemGroup[] {
   const groups = new Map<string, Omit<QuoteItemGroup, keyof QuoteSummary>>();
   for (const item of items) {
@@ -399,7 +399,12 @@ export function groupQuoteItems(items: QuoteItem[]): QuoteItemGroup[] {
     }
     group.items.push(item);
   }
-  return [...groups.values()].map((group) => ({ ...group, ...quoteSummary(group.items) }));
+  return [...groups.values()].map((group) => {
+    const sorted = group.kind === "rod"
+      ? [...group.items].sort((a, b) => (a as RodQuoteItem).length - (b as RodQuoteItem).length)
+      : group.items;
+    return { ...group, items: sorted, ...quoteSummary(sorted) };
+  });
 }
 
 export function isEquipmentItem(item: QuoteItem): item is EquipmentQuoteItem {
@@ -480,7 +485,8 @@ export function emptyDraft(): QuoteDraft {
 export function upsertDraftRod(draft: QuoteDraft, group: QuoteDraftRod): QuoteDraft {
   const calculations = group.calculations
     .filter((calculation) => calculation.quantity > 0)
-    .map((calculation) => ({ ...calculation, fishingRodId: group.rod.id }));
+    .map((calculation) => ({ ...calculation, fishingRodId: group.rod.id }))
+    .sort((a, b) => a.length - b.length);
   if (calculations.length === 0) return removeDraftRod(draft, group.rod.id);
   const rod = {
     ...group.rod,

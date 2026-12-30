@@ -372,6 +372,37 @@ describe("grouped quote receipt summaries", () => {
     assert.ok(result.includes("메모: 토요일 방문"));
   });
 
+  it("sorts rod rows within each group by length ascending while keeping equal-length order and item references", () => {
+    const fifty = snapshotItem({ length: 50, quantity: 1 });
+    const other = snapshotItem({ fishingRodId: "rod-2", fishingRodName: "체어맨 블루", length: 44 });
+    const thirtyEight = snapshotItem({ length: 38, quantity: 1 });
+    const thirtyFourFirst = snapshotItem({ length: 34, rate: 0.7, finalUnitPrice: 70000 });
+    const forty = snapshotItem({ length: 40, quantity: 2 });
+    const thirtyFourSecond = snapshotItem({ length: 34, rate: 0.65, finalUnitPrice: 65000 });
+    const items = [fifty, other, thirtyEight, thirtyFourFirst, forty, thirtyFourSecond];
+    const groups = groupQuoteItems(items);
+
+    assert.equal(groups.length, 2);
+    assert.deepEqual(groups.map((entry) => entry.fishingRodId), ["rod-1", "rod-2"]);
+    assert.deepEqual(groups[0].items, [thirtyFourFirst, thirtyFourSecond, thirtyEight, forty, fifty]);
+    assert.equal(groups[0].items[0], items[3]);
+    assert.equal(groups[0].items[1], items[5]);
+    assert.equal(groups[0].items[4], items[0]);
+    // Must not mutate the input array.
+    assert.deepEqual(items.map((item) => item.length), [50, 44, 38, 34, 40, 34]);
+
+    const copied = buildQuoteText({ ...record(), items, ...quoteTotals(items) });
+    const rodBlock = copied.split("\n\n").find((block) => block.startsWith("[송원] 독야1\n"));
+    assert.ok(rodBlock);
+    const lengthLines = rodBlock.split("\n").filter((line) => /^\d+칸 · /.test(line));
+    assert.deepEqual(
+      lengthLines.map((line) => line.split(" · ")[0]),
+      ["34칸", "34칸", "38칸", "40칸", "50칸"],
+    );
+    assert.ok(lengthLines[0].includes("최종 단가 70,000원"));
+    assert.ok(lengthLines[1].includes("최종 단가 65,000원"));
+  });
+
   it("copies five saved-length group fields and omits a range from the four-field grand summary", () => {
     const items = [
       snapshotItem({ length: 36 }),

@@ -135,10 +135,21 @@ export async function quoteDetailGroupBrowserFlow(page: Page): Promise<void> {
   await picker.waitFor({ state: "hidden" });
   assert.equal(await total().innerText(), "626,000원");
   assert.equal(await groupRows().count(), 3, "A previously unquoted catalog length is added alongside both saved rows");
-  assert.match(await group().innerText(), /28칸[\s\S]*90,000원[\s\S]*50%[\s\S]*45,000원/);
-  assert.match(await group().innerText(), /32칸[\s\S]*4대[\s\S]*100,000원[\s\S]*70%[\s\S]*70,000원/);
+  assert.deepEqual(
+    (await groupRows().locator('th[scope="row"]').allTextContents()).map(text => text.trim()),
+    ["28칸", "32칸", "32칸"],
+    "Newly added shorter lengths sort above longer saved lengths while keeping equal-length order",
+  );
+  assert.match(await groupRows().nth(0).innerText(), /28칸[\s\S]*90,000원[\s\S]*50%[\s\S]*45,000원/);
+  assert.match(await groupRows().nth(1).innerText(), /32칸[\s\S]*4대[\s\S]*100,000원[\s\S]*70%[\s\S]*70,000원/);
+  assert.match(await groupRows().nth(2).innerText(), /32칸[\s\S]*2대[\s\S]*100,000원[\s\S]*65%[\s\S]*65,000원/);
   assert.deepEqual(await normalizedRows(otherGroups()), otherRows, "Other rod types and equipment remain unchanged");
   await saveChanges();
+  assert.deepEqual(
+    (await groupRows().locator('th[scope="row"]').allTextContents()).map(text => text.trim()),
+    ["28칸", "32칸", "32칸"],
+    "Saved detail table keeps rod lengths sorted ascending",
+  );
 
   await page.getByRole("button", { name: "견적 수정", exact: true }).click();
   picker = await openGroup();
